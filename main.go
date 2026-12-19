@@ -7,8 +7,11 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math/big"
@@ -26,6 +29,30 @@ import (
 
 //go:embed web/*
 var assets embed.FS
+
+type target struct{ ID, Name string }
+
+func serveDomain(data []byte) (string, error) {
+	var cfg struct {
+		Web map[string]struct {
+			Handlers map[string]struct{ Proxy string }
+		}
+		AllowFunnel map[string]bool
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return "", err
+	}
+	for host, route := range cfg.Web {
+		if !strings.HasSuffix(host, ".ts.net:9445") || route.Handlers["/"].Proxy != "http://127.0.0.1:18765" {
+			continue
+		}
+		if cfg.AllowFunnel[host] {
+			return "", errors.New("检测到公网 Funnel，请先关闭 9445 端口的公网访问")
+		}
+		return strings.TrimSuffix(host, ":9445"), nil
+	}
+	return "", nil
+}
 
 func token() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToString(b) }
 
@@ -147,7 +174,7 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		} else if keys[m.Key] == 0 || (m.Key == "Enter" || m.Key == "Ctrl+C") && !m.Confirm {
 			return "按键未授权"
 		}
-		// Reserve the sequence before the irreversible Windows input event.
+		// Reserve the sequence before the irreversible input event.
 		if err := b.save(b.session, b.last, false); err != nil {
 			b.storageErr = err
 			return "授权记录写入失败，未执行输入"
@@ -226,7 +253,12 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 func certificate(hosts []string) tls.Certificate {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(err)
-	tpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "TailVoiceBridge LAN"},
+		NotBefore:    time.Now().Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
 	for _, h := range hosts {
 		tpl.IPAddresses = append(tpl.IPAddresses, net.ParseIP(h))
 	}

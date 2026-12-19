@@ -17,8 +17,6 @@ var user = windows.NewLazySystemDLL("user32.dll")
 var kernel = windows.NewLazySystemDLL("kernel32.dll")
 var keys = map[string]uint16{"Esc": 27, "Tab": 9, "↑": 38, "↓": 40, "Enter": 13, "Ctrl+C": 67}
 
-type target struct{ ID, Name string }
-
 func foreground() target {
 	hwnd, _, _ := user.NewProc("GetForegroundWindow").Call()
 	var pid uint32

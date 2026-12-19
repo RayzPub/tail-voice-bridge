@@ -1,8 +1,8 @@
 # TailVoiceBridge
 
-**用手机输入法说话，把文字送到 Windows 光标处。** 支持局域网直连和 Tailscale，适合在 Windows Terminal 里给 WSL、Claude Code 或 Codex 输入长段中英文需求。
+**用手机输入法说话，把文字送到 Windows 或 Mac 的光标处。** 支持局域网直连和 Tailscale，适合在终端、编辑器、Claude Code 或 Codex 里输入长段中英文需求。
 
-Turn your phone's keyboard into a wireless dictation keyboard for Windows and WSL. Review text on your phone, then send it to the focused window over HTTPS and WebSocket.
+Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Review text on your phone, then send it to the focused window over HTTPS and WebSocket.
 
 <p align="center">
   <img src="mic-preview.png" width="32%" alt="手机首页，麦克风和独立 Enter 键">
@@ -12,7 +12,27 @@ Turn your phone's keyboard into a wireless dictation keyboard for Windows and WS
 
 电脑无需麦克风。语音识别、纠错和润色由微信输入法等手机输入法完成，效果取决于输入法及其设置。网页无需录音权限，传输内容包括文本、控制事件和当前应用信息。手机输入法自身的云端处理受其隐私政策约束。
 
-## 从源码运行
+## macOS 13+（Intel 和 Apple Silicon）
+
+1. 解压通用版 ZIP，将 `TailVoiceBridge.app` 拖到「应用程序」后打开。当前为开发测试版，没有 Apple Developer ID 签名或公证。若系统阻止打开，请核对来源或在自己的 Mac 上从源码构建。
+2. 点击「辅助功能授权」，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 TailVoiceBridge。系统询问本地网络访问时，按需要允许。程序使用前台窗口元数据检查焦点，不请求麦克风或录屏权限。
+3. 在手机上扫描 Mac 窗口的二维码。用 Tailscale 时需要在 **Mac 本机** 配置下文的 Serve 路由，使用 Mac 自己的设备域名和配对码。每台电脑有独立的地址和授权。
+4. 点进 Mac 文本编辑器，核对手机顶部的应用名，确认后发送。Mac 版会覆盖剪贴板并发送 `⌘V`，独立 Enter 键仍需确认。输入期间请勿切换窗口、按住修饰键或复制其他文字。
+5. 菜单栏的波形图标可打开窗口、暂停输入或退出。可以单独勾选关闭窗口后继续运行和登录自启。授权及本地证书存于 `~/Library/Application Support/TailVoiceBridge/`，加密密钥存于登录钥匙串。重新签名的测试版可能需要重新确认钥匙串或辅助功能权限。
+
+### 构建 Mac 通用版
+
+安装 Go 1.25+，在项目根目录执行：
+
+```sh
+go run ./cmd/macbundle
+```
+
+输出 `dist/TailVoiceBridge.app` 和 `dist/TailVoiceBridge-macOS-universal.zip`。打包工具交叉编译 `darwin/amd64` 与 `darwin/arm64`，生成单个 Universal Mach-O 并保留 ZIP 中的可执行权限。在 macOS 上构建会运行系统 `codesign` 做本机临时签名；从 Windows 构建的原始产物需要在 Mac 上签名后再分发。GitHub Actions 的 macOS 工作流也会构建并校验临时签名。
+
+WSM 测试可用其应用安装功能导入 ZIP。虚拟机内的局域网地址可能位于 NAT 后，手机未必可达。要从手机直接连接虚拟机，需先配置可达的虚拟网络或在虚拟机内使用 Tailscale。Windows 宿主的服务与 Mac 客户端分别运行。
+
+## Windows 10/11 x64
 
 需要 Windows 10/11 x64 和 Go 1.25 或更高版本。在项目根目录用 PowerShell 执行：
 
@@ -76,7 +96,8 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 - `main.go`：静态资源、HTTPS/WSS、配对与消息去重。
 - `input_windows.go`：Windows 焦点检查、剪贴板和 `SendInput`。
 - `desktop_windows.go`、`startup_windows.go`：原生窗口、托盘、登录启动与 Serve 检测。
-- `storage_windows.go`：DPAPI 保护与授权持久化。
+- `desktop_darwin.go`、`input_darwin.go`、`startup_darwin.go`：AppKit 窗口与菜单栏、Core Graphics 输入、登录项。
+- `storage.go`、`credentials_windows.go`、`credentials_darwin.go`：授权持久化与各平台的凭据保护。
 - `web/`：手机 PWA。修改资源后需要重新构建 EXE。
 
 ```powershell

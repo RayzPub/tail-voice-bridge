@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -80,26 +78,4 @@ func detectServe() (string, error) {
 		return "", fmt.Errorf("无法检查 Tailscale，请检查服务或使用 -lan：%w", err)
 	}
 	return serveDomain(data)
-}
-
-func serveDomain(data []byte) (string, error) {
-	var cfg struct {
-		Web map[string]struct {
-			Handlers map[string]struct{ Proxy string }
-		}
-		AllowFunnel map[string]bool
-	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return "", err
-	}
-	for host, route := range cfg.Web {
-		if !strings.HasSuffix(host, ".ts.net:9445") || route.Handlers["/"].Proxy != "http://127.0.0.1:18765" {
-			continue
-		}
-		if cfg.AllowFunnel[host] {
-			return "", errors.New("检测到公网 Funnel，请先关闭 9445 端口的公网访问")
-		}
-		return strings.TrimSuffix(host, ":9445"), nil
-	}
-	return "", nil
 }

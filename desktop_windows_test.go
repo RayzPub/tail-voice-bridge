@@ -7,7 +7,17 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
 )
+
+func TestWin64(t *testing.T) {
+	if unsafe.Sizeof(input{}) != 40 || len(unicodeInput("A🌐中")) != 8 {
+		t.Fatal("input layout")
+	}
+	if err := kernel.NewProc("RtlMoveMemory").Find(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // Optional smoke test. Run with no other desktop instance, using a loopback
 // listener, isolated credentials, and no real keyboard input.

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 func TestPairAndRevoke(t *testing.T) {
@@ -140,15 +139,6 @@ func TestCommit(t *testing.T) {
 	m.Text = "exit\r"
 	if b.handle(m, app, send) == "" || calls != 1 {
 		t.Fatal("unexpected injection")
-	}
-}
-
-func TestWin64(t *testing.T) {
-	if unsafe.Sizeof(input{}) != 40 || len(unicodeInput("A🌐中")) != 8 {
-		t.Fatal("input layout")
-	}
-	if err := kernel.NewProc("RtlMoveMemory").Find(); err != nil {
-		t.Fatal(err)
 	}
 }
 
