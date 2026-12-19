@@ -7,6 +7,7 @@ Turn your phone's keyboard into a wireless dictation keyboard for Windows and WS
 <p align="center">
   <img src="mic-preview.png" width="32%" alt="手机首页，麦克风和独立 Enter 键">
   <img src="editor-preview.png" width="32%" alt="手机编辑页，确认文字后输入到电脑">
+  <img src="confirm-preview.png" width="32%" alt="多行文本确认面板，显示目标程序和文本预览">
 </p>
 
 电脑无需麦克风。语音识别、纠错和润色由微信输入法等手机输入法完成，效果取决于输入法及其设置。网页无需录音权限，传输内容包括文本、控制事件和当前应用信息。手机输入法自身的云端处理受其隐私政策约束。

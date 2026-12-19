@@ -39,10 +39,9 @@ footer{text-align:center;padding:24px;font-size:12px}
 .phone main{max-width:620px;height:100vh;height:100dvh;margin:auto;padding:max(18px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
 .topline,.actions,.phone .status,#collapse,#enter{display:flex;align-items:center;justify-content:center}
 .topline{min-height:44px;position:relative}
-.phone .status{max-width:100%;color:#365954;font-weight:500;background:#eaf2f0;border-radius:24px;padding:7px 15px;overflow-wrap:anywhere}
+.phone .status{max-width:calc(100% - 136px);color:#365954;font-weight:500;background:#eaf2f0;border-radius:24px;padding:7px 12px;overflow-wrap:anywhere}
 .phone .status:before{flex:none}
-#collapse{gap:4px;background:none;color:#086854;padding:10px 6px 10px 0}
-#collapse:not([hidden]) + .status{margin-left:auto;max-width:68%}
+#collapse{position:absolute;left:0;gap:4px;background:none;color:#086854;padding:10px 6px 10px 0}
 .voice{flex:1;min-height:88px;position:relative;display:grid;place-items:center}
 textarea{position:absolute;inset:0;width:100%;height:100%;padding:18px;outline:none;background:#fff;border:1px solid #d8e9e4;border-radius:22px;font-size:20px;line-height:1.7;resize:none;caret-color:#087d63}
 textarea:focus{border-color:#71d5b9;box-shadow:0 0 0 3px #13c89b0c}
@@ -62,4 +61,26 @@ output:empty{display:none}
 #pairForm:not([hidden]){display:flex;gap:10px}
 #pin{font:inherit;flex:1;min-width:0;border-radius:12px;border:1px solid #c2d9d4;padding:12px}
 @media(max-width:680px){.panel{grid-template-columns:1fr;padding:20px;gap:18px}.desktop header,.desktop main{padding:0 16px}.art{display:none}.hero{padding:22px 0}h1{font-size:30px}}
-@media(max-height:480px){.phone main{gap:8px;padding-block:8px}.mic{width:78px;height:78px;margin:14px 0 20px;box-shadow:0 0 0 10px #16e1ad1c}.mic svg{width:36px}.actions button{height:46px}.trigger{padding:0;gap:3px}}
+@media(max-height:480px){.phone main{gap:8px;padding-block:8px}.actions button{height:46px}.trigger{padding:0;gap:3px}}
+@media(orientation:landscape) and (max-height:480px){.mic{width:78px;height:78px;margin:14px 0 20px;box-shadow:0 0 0 10px #16e1ad1c}.mic svg{width:36px}}
+#sheet{border:0;padding:0;margin:auto auto 0;width:min(100%,560px);max-width:100%;max-height:90dvh;border-radius:28px 28px 0 0;color:#102929;background:white;box-shadow:0 -8px 48px #092c2c16}
+#sheet::backdrop{background:#092c2c66}
+.sheetBody{padding:24px 22px max(22px,env(safe-area-inset-bottom))}
+.sheetTarget{display:flex;align-items:center;gap:8px;color:#087459;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#sheetTitle{margin:12px 0 6px;font-size:22px}
+#excerpt{max-height:25dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;padding:14px;border-radius:14px;background:#eff6f4;margin:14px 0}
+#risk{color:#536a67;font-size:15px;white-space:pre-line;line-height:1.7}
+.sheetButtons{display:grid;grid-template-columns:1fr 1.5fr;gap:12px;margin-top:22px}
+.sheetButtons button{min-height:52px;border-radius:16px}
+#dismiss{background:#edf3f1}
+@keyframes openEditor{from{opacity:0;transform:translateY(8px)}}
+@keyframes showMic{from{opacity:0;transform:scale(.95)}}
+@keyframes showSheet{from{opacity:0;transform:translateY(28px)}}
+@keyframes fade{from{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+  #draft,#collapse,#commit{animation:openEditor .16s ease-out}
+  .trigger{animation:showMic .2s ease-out}
+  #sheet[open]{animation:showSheet .19s cubic-bezier(.2,.75,.2,1)}
+  #sheet[open]::backdrop{animation:fade .16s ease-out}
+}
+@media(prefers-reduced-motion:reduce){.phone *{transition:none}}

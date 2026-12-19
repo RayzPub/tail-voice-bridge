@@ -67,6 +67,8 @@ function dashboard() {
 
 function keyboard() {
   const draft = $("draft");
+  const main = document.querySelector("main");
+  const sheet = $("sheet");
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(error => console.warn("PWA", error));
   }
@@ -74,19 +76,23 @@ function keyboard() {
   const storage = tailnet ? localStorage : sessionStorage;
   // 部分手机浏览器弹出软键盘时只缩小可视区域。
   const viewport = window.visualViewport;
-  let closedHeight = 0, keyboardShown = false;
+  let closedHeight = 0, keyboardShown = false, frame = 0;
   if (viewport) {
     const resize = () => {
+      frame = 0;
       if (viewport.scale !== 1) return;
-      document.querySelector("main").style.height = `${viewport.height}px`;
+      const height = Math.round(viewport.height);
+      if (main.style.height !== `${height}px`) main.style.height = `${height}px`;
       if (draft.hidden) return;
-      if (closedHeight - viewport.height > 130) keyboardShown = true;
-      if (keyboardShown && viewport.height >= closedHeight - 60) {
+      if (closedHeight - height > 130) keyboardShown = true;
+      if (keyboardShown && height >= closedHeight - 60) {
         keyboardShown = false;
-        if (!draft.value && !composing) collapse();
+        if (!draft.value && !composing && !sheet.open) collapse();
       }
     };
-    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("resize", () => {
+      if (!frame) frame = requestAnimationFrame(resize);
+    });
     resize();
   }
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2,"0")).join("");
@@ -95,7 +101,10 @@ function keyboard() {
   let ws, last = 0, online = false, composing = false;
   let pending, current = {}, notice = "", lastAck = 0;
   let draftTarget = "";
+  let review = null;
   function collapse() {
+    if (draft.hidden) return;
+    if (keyboardShown && closedHeight) main.style.height = `${closedHeight}px`;
     draft.blur();
     keyboardShown = false;
     draft.hidden = true;
@@ -110,7 +119,7 @@ function keyboard() {
     $("trigger").setAttribute("aria-expanded","true");
     $("collapse").hidden = false;
     draft.hidden = false;
-    draft.focus();
+    draft.focus({preventScroll:true});
     render();
   };
   $("collapse").onclick = collapse;
@@ -132,12 +141,16 @@ function keyboard() {
     connect();
   };
   function render() {
+    if (review && (!online || current.ID !== review.target)) {
+      cancelReview();
+      notice = "连接或目标窗口发生变化，已取消发送";
+    }
     if (online) statusText(current.Name || "已连接", true);
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
     $("actions").hidden = !online;
     $("commit").hidden = !draft.value || draft.hidden;
-    $("enter").disabled = $("commit").disabled = !online || !current.ID || !!pending;
+    $("enter").disabled = $("commit").disabled = !online || !current.ID || !!pending || !!review;
     $("commit").textContent = pending?.type === "commit" ? "正在输入…" : "输入到电脑";
     $("note").textContent = notice || (online && !current.ID ? "请点进电脑上的输入框" : "");
   }
@@ -147,10 +160,10 @@ function keyboard() {
     const packet = {type, sessionId, sequence, ...extra};
     if (type === "commit" || type === "key") pending = packet;
     ws.send(JSON.stringify(packet));
-    render();
+    if (type !== "heartbeat") render();
   }
   draft.onfocus = () => {
-    if (notice === "已发送") notice = "";
+    if (notice.startsWith("已发送")) notice = "";
     render();
   };
   draft.oninput = () => {
@@ -160,12 +173,46 @@ function keyboard() {
   };
   draft.oncompositionstart = () => { composing = true; render(); };
   draft.oncompositionend = () => { composing = false; draft.oninput(); };
-  $("enter").onclick = () => {
-    if (pending || !online || !current.ID) return;
-    const hint = draft.value ? "手机草稿不会发送。\n" : "";
-    if (confirm(`${hint}向 ${current.Name} 单独发送 Enter？可能执行命令。`)) {
-      transmit("key", {target:current.ID, key:"Enter", confirm:true});
+  function cancelReview() {
+    review = null;
+    sheet.close();
+    $("excerpt").textContent = "";
+  }
+  function showReview(action, warning) {
+    if (review || pending || !online || !current.ID) return;
+    const isKey = action.type === "key";
+    review = {...action, target:current.ID};
+    $("destination").textContent = current.Name;
+    $("sheetTitle").textContent = isKey ? "发送回车键？" : "确认输入这段文字？";
+    $("accept").textContent = isKey ? "发送 Enter ↵" : "确认输入";
+    $("risk").textContent = warning;
+    $("excerpt").hidden = isKey;
+    $("excerpt").textContent = action.text || "";
+    draft.blur();
+    sheet.showModal();
+    $("excerpt").scrollTop = 0;
+    render();
+  }
+  $("dismiss").onclick = () => { cancelReview(); render(); };
+  sheet.oncancel = event => { event.preventDefault(); $("dismiss").click(); };
+  sheet.onclick = event => {
+    if (event.target === sheet) $("dismiss").click();
+  };
+  $("accept").onclick = () => {
+    if (!review) return;
+    const {type, ...packet} = review;
+    cancelReview();
+    if (!online || ws.readyState !== WebSocket.OPEN || packet.target !== current.ID ||
+        (type === "commit" && packet.text !== draft.value)) {
+      notice = "连接、窗口或草稿已变化，请重新确认";
+      render();
+      return;
     }
+    transmit(type, {...packet, confirm:true});
+  };
+  $("enter").onclick = () => {
+    showReview({type:"key", key:"Enter"},
+      "回车可能执行电脑上的命令。" + (draft.value ? "手机草稿会保留，不会一起发送。" : ""));
   };
   $("commit").onclick = () => {
     if (composing) draft.blur();
@@ -179,7 +226,7 @@ function keyboard() {
     const warnings = [];
     if (draftTarget !== current.ID) warnings.push("编辑期间目标窗口发生变化，请核对光标位置。");
     if (/[\n\t]/.test(text)) warnings.push("换行或制表符可能在终端执行命令。");
-    if (warnings.length && !confirm(`目标：${current.Name}\n${warnings.join("\n")}\n确认输入？`)) return;
+    if (warnings.length) return showReview({type:"commit", text, pressEnter:false}, warnings.join("\n"));
     transmit("commit", {text, target:current.ID, pressEnter:false, confirm:true});
   };
   function connect() {
@@ -198,6 +245,7 @@ function keyboard() {
     ws.onmessage = event => {
       const a = JSON.parse(event.data);
       lastAck = Date.now();
+      const changed = !online || current.ID !== a.current.ID;
       current = a.current;
       last = Math.max(last, a.last);
       if (!online) {
@@ -215,7 +263,7 @@ function keyboard() {
         notice = a.error || (pending.type === "key" ? "已发送 Enter" : "已发送");
         pending = null;
       } else if (a.error) notice = a.error;
-      render();
+      if (changed || a.sequence || a.error) render();
     };
     ws.onclose = event => {
       online = false;
