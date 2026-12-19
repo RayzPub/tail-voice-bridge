@@ -39,7 +39,7 @@ function keyboard() {
         draft.style.height = inset ? `max(64px, calc(100% - ${inset}px))` : "";
         if (editing && keyboardShown && viewport.height >= closedHeight - 60) {
           keyboardShown = false;
-          if (!draft.value && !composing) collapse();
+          if (!draft.value && !composing && !sheet.open) collapse();
         }
       }, 75);
     };
@@ -53,20 +53,17 @@ function keyboard() {
   let code = /^[a-f0-9]{64}$/.test(fragment) ? fragment : "";
   let sessionId = code ? newId() : storage.sessionId;
   let ws, last = 0, online = false, composing = false, paused = false;
-  let pending, current = {}, notice = "", lastAck = 0;
-  let revision = "", timer, desktop = false;
-  let hint = "", live = false, blocked = false, synced = "";
-  let automatic = false, timed = false;
-  let streaming = false, editable = false, lastSent = null;
-  let starting = 0;
-  const shortcut = () => current?.shortcut || "Ctrl + Alt + V";
+  let pending, review, current = {}, notice = "", lastAck = 0;
+  let supported = false, revision = 0;
+  const sheet = $("sheet");
+  const ready = () => editing && online && supported && !paused && current.ID &&
+    !pending && !composing && !document.hidden && ws.readyState === WebSocket.OPEN;
   function setEditing(value) {
     if (editing === value) return;
     editing = value;
     keyboardShown = false;
     if (editing) {
       closedHeight = viewport?.height || innerHeight;
-      notice = "";
     } else {
       draft.blur();
     }
@@ -76,7 +73,6 @@ function keyboard() {
     trigger.setAttribute("aria-expanded", String(editing));
     // Stay inside the trusted click handler for iOS keyboard activation.
     if (editing) draft.focus({preventScroll:true});
-    syncDraft(editing && !draft.value);
     render();
   }
   function collapse() { setEditing(false); }
@@ -104,70 +100,65 @@ function keyboard() {
     if (online) statusText(paused ? "电脑已暂停输入" : current.Name || "已连接", !paused);
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
-    $("note").textContent = blocked ? "已停止同步，请核对电脑并清空手机草稿" : notice || (online && !desktop ? "请更新电脑客户端" :
-      online && !paused && editing ? hint || (automatic && !draft.value ? "请先点进电脑输入框" : `自动输入未开启 · 按 ${shortcut()} 手动插入`) : "");
+    $("actions").hidden = !editing || !$("pairForm").hidden;
+    $("commit").disabled = !ready() || !draft.value;
+    $("enter").disabled = !ready();
+    $("commit").textContent = pending?.type === "commit" ? "发送中…" : "确认发送";
+    $("note").textContent = pending ? "等待电脑确认…" :
+      online && !supported ? "请更新电脑客户端" :
+      online && !paused && !current.ID ? "请先点进电脑输入框" :
+      notice || (editing && online && !paused ? "草稿仅在手机上 · 发送文字不按回车" : "");
   }
-  function transmit(type, extra = {}) {
-    if (!online || ws.readyState !== WebSocket.OPEN) return;
-    const sequence = type === "heartbeat" ? 0 : ++last;
-    const packet = {type, sessionId, sequence, ...extra};
-    if (type === "approve") pending = packet;
-    ws.send(JSON.stringify(packet));
-    if (type !== "heartbeat") render();
+  function send(action) {
+    if (!ready() || current.ID !== action.target || action.revision !== revision) return;
+    const payload = action.type === "key" ? {key:"Enter"} : {text:draft.value};
+    pending = {...action, sequence:++last};
+    ws.send(JSON.stringify({type:action.type, target:action.target, sessionId,
+      sequence:last, confirm:true, ...payload}));
+    render();
   }
-  function syncDraft(start = false) {
-    clearTimeout(timer);
-    if (!online || !desktop || paused) {
-      lastSent = null;
-      revision = "";
-      return;
-    }
-    if (!editing || document.hidden || blocked) {
-      composing = false;
-      if (revision) transmit("cancel");
-      revision = "";
-      lastSent = null;
-      if (live && !blocked && synced === draft.value) draft.value = "";
-      live = false;
-      editable = false;
-      hint = "";
-      render();
-      return;
-    }
-    if (start && automatic && !draft.value && !pending) {
-      editable = false;
-      starting = last + 1;
-      revision = newId();
-      lastSent = "";
-      transmit("update", {text:"", draftId:revision, inline:true, auto:true, stream:streaming, target:current.ID});
-      return;
-    }
-    // A composition can be rewritten before it commits. Only a verified
-    // editable range may receive these provisional characters.
-    if (composing && !editable) return;
-    if (lastSent === draft.value) return;
-    revision = newId();
-    lastSent = draft.value;
-    transmit("update", {text:lastSent, draftId:revision, inline:true});
+  function request(type) {
+    const enter = type === "key";
+    if (!ready() || review || (!enter && !draft.value)) return;
+    const action = {type, target:current.ID, revision};
+    if (!enter && !/[\n\t]/.test(draft.value)) return send(action);
+    review = action;
+    $("destination").textContent = current.Name || "电脑当前窗口";
+    $("sheetTitle").textContent = enter ? "在电脑上按 Enter？" : "发送含换行或制表符的文字？";
+    $("excerpt").hidden = enter;
+    $("excerpt").textContent = enter ? "" : draft.value;
+    $("risk").textContent = enter ? "仅按一次回车，可能发送消息或执行命令。手机草稿不会发送。" :
+      "换行可能直接执行终端命令，制表符可能切换焦点。请核对内容和电脑光标。";
+    $("confirm").textContent = enter ? "确认回车" : "确认发送";
+    sheet.showModal();
   }
+  function dismiss() {
+    review = null;
+    sheet.close();
+    $("excerpt").textContent = "";
+  }
+  $("actions").onpointerdown = event => event.preventDefault();
+  $("commit").onclick = () => request("commit");
+  $("enter").onclick = () => request("key");
+  $("dismiss").onclick = sheet.oncancel = dismiss;
+  $("confirm").onclick = () => {
+    const action = review;
+    dismiss();
+    if (action) send(action);
+  };
   draft.oninput = event => {
-    if (event?.isComposing) composing = true;
-    if (blocked && !draft.value) {
-      blocked = false;
-      transmit("cancel");
-      hint = "";
-    }
+    revision++;
+    if (event.isComposing) composing = true;
+    if (review) dismiss();
     notice = "";
-    syncDraft();
     render();
   };
-  draft.oncompositionstart = () => { composing = true; clearTimeout(timer); };
-  draft.oncompositionend = () => {
-    composing = false;
-    // Some keyboards deliver the final input event after compositionend.
-    timer = setTimeout(() => draft.oninput(), 0);
-  };
-  document.addEventListener("visibilitychange", () => syncDraft());
+  draft.oncompositionstart = () => { composing = true; render(); };
+  draft.oncompositionend = () => { composing = false; render(); };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && review) dismiss();
+    render();
+  });
   function connect() {
     if (!sessionId) {
       statusText("未配对", false);
@@ -184,28 +175,14 @@ function keyboard() {
     ws.onmessage = event => {
       const a = JSON.parse(event.data);
       lastAck = Date.now();
-      const resync = !online || paused !== a.paused;
-      const changed = resync || current.ID !== a.current.ID || hint !== a.hint || live !== !!a.inline;
-      desktop = !!a.desktop;
-      automatic = !!a.automatic;
-      streaming = !!a.streaming;
-      if (a.sequence === starting) starting = 0;
-      editable = !starting && !!a.editable;
-      timed = !!a.timed;
-      hint = a.hint || "";
-      live = !!a.inline;
-      if (a.blocked && draft.value) blocked = true;
-      if (a.blocked && !draft.value && revision && !blocked) {
-        revision = "";
-        transmit("cancel");
-        syncDraft();
-      }
-      if (live && a.synced === revision) synced = lastSent;
-      if (a.paused && synced && synced === draft.value) draft.value = "";
-      if (!live) synced = "";
+      const changed = !online || paused !== a.paused || current.ID !== a.current.ID;
+      supported = !!a.phoneConfirm;
       paused = a.paused;
       current = a.current;
-      current.shortcut = a.shortcut;
+      if (review && (paused || current.ID !== review.target)) {
+        dismiss();
+        notice = "目标已变化，请重新确认";
+      }
       last = Math.max(last, a.last);
       if (!online) {
         online = true;
@@ -213,38 +190,21 @@ function keyboard() {
         storage.sessionId = sessionId;
         $("pairForm").hidden = true;
       }
-      if (resync) syncDraft();
-      if (editable && composing && lastSent !== draft.value) syncDraft();
       if (pending && pending.sequence === a.sequence) {
-        if (!a.error && !live && pending.draftId === revision && !composing) {
-          draft.value = "";
-          revision = "";
-          lastSent = null;
-          syncDraft();
+        notice = a.error || "已发送 Enter";
+        if (!a.error && pending.type === "commit") {
+          if (pending.revision === revision && !composing) {
+            draft.value = "";
+            notice = "文字已发送 · 未按回车";
+          } else notice = "上一版已发送，请核对当前草稿";
         }
-        if (!a.error && !live && draft.value && pending.draftId !== revision) {
-          blocked = true;
-          syncDraft();
-        }
-        notice = a.error || (blocked || live ? "" : "已插入 · 未发送回车");
         pending = null;
       } else if (a.error) notice = a.error;
-      if (a.requestId && a.draftId === revision && !pending && !paused &&
-          !composing && editing && !document.hidden && !blocked) {
-        transmit("approve", {requestId:a.requestId, draftId:revision, inline:true});
-      }
       if (changed || a.sequence || a.error) render();
     };
     ws.onclose = event => {
-      starting = 0;
-      editable = false;
       online = false;
-      if ((live || pending) && draft.value) {
-        blocked = true;
-        notice = "连接中断，请核对电脑内容并清空草稿";
-      }
-      live = false;
-      syncDraft();
+      if (review) dismiss();
       if (pending) notice = "提交结果未知，请先核对电脑内容";
       pending = null;
       if (event.code === 4004) {
@@ -269,9 +229,9 @@ function keyboard() {
   let lastPing = 0;
   setInterval(() => {
     if (ws?.readyState === WebSocket.OPEN && Date.now() - lastAck > 6000) ws.close();
-    else if (online && Date.now() - lastPing >= (revision ? 100 : document.hidden ? 800 : 250)) {
+    else if (online && ws.readyState === WebSocket.OPEN && Date.now() - lastPing >= (document.hidden ? 800 : 250)) {
       lastPing = Date.now();
-      transmit("heartbeat", {draftId:timed && editing && !document.hidden && !blocked && !composing && !pending ? revision : ""});
+      ws.send(JSON.stringify({type:"heartbeat", sessionId}));
     }
   }, 100);
   render();

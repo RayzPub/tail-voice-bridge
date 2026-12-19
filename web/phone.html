@@ -21,7 +21,20 @@
 </div>
 <footer id="dock">
 <output id="note" aria-live="polite"></output>
+<div class="actions" id="actions" hidden>
+<button id="commit" class="primary" disabled>确认发送</button>
+<button id="enter" disabled aria-label="在电脑上按 Enter">Enter ↵</button>
+</div>
 <form id="pairForm" hidden><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" placeholder="电脑上的 8 位配对码" aria-label="配对码" autocomplete="off" required><button class="primary">配对</button></form>
 </footer>
 </main>
+<dialog id="sheet" aria-labelledby="sheetTitle" aria-describedby="risk">
+<div class="sheetBody">
+<div class="sheetTarget" id="destination"></div>
+<h2 id="sheetTitle"></h2>
+<pre id="excerpt"></pre>
+<p id="risk"></p>
+<div class="sheetButtons"><button id="dismiss" autofocus>取消</button><button id="confirm" class="primary"></button></div>
+</div>
+</dialog>
 <script src="/app.js"></script></body></html>

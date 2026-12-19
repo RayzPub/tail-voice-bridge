@@ -96,6 +96,34 @@ func TestFollowAndLock(t *testing.T) {
 	}
 }
 
+func TestPhoneConfirmation(t *testing.T) {
+	app := target{"1", "test.exe"}
+	b := bridge{session: token()}
+	calls := 0
+	send := func(_ target, m message) error { calls++; return nil }
+	check := func(m message, want bool) {
+		t.Helper()
+		m.SessionID, m.Sequence, m.Target = b.session, b.last+1, app.ID
+		before := calls
+		err := b.handlePhone(m, app, send)
+		if (err == "") != want || (calls != before) != want {
+			t.Fatalf("%s: %q, calls=%d", m.Type, err, calls-before)
+		}
+		if want && (b.handlePhone(m, app, send) == "" || calls != before+1) {
+			t.Fatal("duplicate phone action")
+		}
+	}
+	check(message{Type: "update", Auto: true, Inline: true}, false)
+	check(message{Type: "commit", Text: "测试"}, false)
+	check(message{Type: "commit", Text: "测试", Confirm: true, PressEnter: true}, false)
+	check(message{Type: "commit", Text: "测试", Confirm: true}, true)
+	check(message{Type: "key", Key: "Enter"}, false)
+	check(message{Type: "key", Key: "Tab", Confirm: true}, false)
+	check(message{Type: "key", Key: "Enter", Confirm: true}, true)
+	b.paused = true
+	check(message{Type: "key", Key: "Enter", Confirm: true}, false)
+}
+
 func TestCommit(t *testing.T) {
 	app := target{"1", "test.exe"}
 	b := bridge{bound: app, session: token()}
@@ -193,23 +221,23 @@ func TestSocket(t *testing.T) {
 	}
 	c = connect()
 	update := message{Type: "update", SessionID: session, Sequence: 19, Text: strings.Repeat("中文", 2500) + "\nGo"}
-	if exchange(pair) != "" || exchange(update) != "" {
-		t.Fatal("update")
+	if exchange(pair) != "" || exchange(update) == "" {
+		t.Fatal("legacy draft must be rejected")
 	}
 	if exchange(message{Type: "key", Key: "Enter", Confirm: true, SessionID: session, Sequence: 20}) == "" {
-		t.Fatal("remote Enter must be disabled")
+		t.Fatal("Enter requires a target")
 	}
 	b.Lock()
 	got := b.preview
 	b.Unlock()
-	if got != update.Text {
-		t.Fatal("snapshot mismatch")
+	if got != "" {
+		t.Fatal("unexpected desktop draft")
 	}
 	c.Close()
 	c = connect()
 	defer c.Close()
 	pair.Code = ""
-	if exchange(pair) != "" || exchange(update) == "" {
+	if exchange(pair) != "" || exchange(message{Type: "commit", SessionID: session, Sequence: 20, Confirm: true, Text: "test"}) != "已忽略重复或过期消息" {
 		t.Fatal("resume deduplication")
 	}
 	b.Lock()

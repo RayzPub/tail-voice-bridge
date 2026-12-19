@@ -282,6 +282,25 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 	return ""
 }
 
+// Keep older cached pages from starting automatic input. Each phone action
+// authorizes either one text insertion or one Enter, never both.
+func (b *bridge) handlePhone(m message, t target, send func(target, message) error) string {
+	switch m.Type {
+	case "heartbeat":
+	case "commit":
+		if !m.Confirm || m.PressEnter || m.Key != "" {
+			return "请在手机上单独确认发送文字"
+		}
+	case "key":
+		if !m.Confirm || m.Key != "Enter" || m.PressEnter || m.Text != "" {
+			return "请在手机上单独确认 Enter"
+		}
+	default:
+		return "请刷新手机页面"
+	}
+	return b.handle(m, t, send)
+}
+
 func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 	up := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return r.Header.Get("Origin") == "https://"+r.Host }}
 	c, err := up.Upgrade(w, r, nil)
@@ -329,28 +348,11 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		} else if b.active != c {
 			b.Unlock()
 			return
-		} else if m.Type != "heartbeat" && m.Type != "cancel" && m.Type != "update" && m.Type != "approve" {
-			result = "请刷新手机页面"
 		} else {
-			result = b.handle(m, foreground(), inject)
+			result = b.handlePhone(m, foreground(), inject)
 		}
 		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
-		reply["desktop"] = true
-		reply["automatic"] = true
-		reply["streaming"] = true
-		reply["timed"] = b.auto != nil && !b.streaming()
-		reply["inline"] = b.edit != nil || b.streaming()
-		reply["editable"] = b.edit != nil
-		reply["hint"] = b.hint
-		reply["blocked"] = b.blocked
-		reply["shortcut"] = shortcut
-		if b.edit != nil || b.streaming() {
-			reply["synced"] = b.draftID
-		}
-		if !b.paused && b.requestID != "" && time.Now().Before(b.requestUntil) {
-			reply["requestId"] = b.requestID
-			reply["draftId"] = b.draftID
-		}
+		reply["phoneConfirm"] = true
 		b.Unlock()
 		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if c.WriteJSON(reply) != nil {
