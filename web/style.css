@@ -20,16 +20,18 @@ output{color:var(--muted);font-size:14px}
 .phone .status{max-width:calc(100% - 136px);color:#365954;font-weight:500;background:#eaf2f0;border-radius:24px;padding:7px 12px;overflow-wrap:anywhere}
 .phone .status:before{flex:none}
 #collapse{position:absolute;left:0;gap:4px;background:none;color:#086854;padding:10px 6px 10px 0}
-.voice{flex:1;min-height:88px;position:relative;display:grid;place-items:center}
+.voice{flex:1;min-height:88px;position:relative;display:grid;place-items:center;contain:layout}
+#dock{position:relative;display:grid;gap:10px;will-change:transform}
+#dock.raised::before{content:"";position:absolute;inset:-10px -5px -50px;background:#fafcfb;z-index:-1;pointer-events:none}
+#draft[inert],#collapse[inert],#trigger[inert]{opacity:0;pointer-events:none;visibility:hidden}
 textarea{position:absolute;inset:0;width:100%;height:100%;padding:18px;outline:none;background:#fff;border:1px solid #d8e9e4;border-radius:22px;font-size:20px;line-height:1.7;resize:none;caret-color:#087d63}
 textarea:focus{border-color:#71d5b9;box-shadow:0 0 0 3px #13c89b0c}
 textarea::placeholder{color:#859794}
-.trigger{background:none;display:flex;flex-direction:column;align-items:center;font-size:18px;gap:8px; -webkit-tap-highlight-color:transparent}
+.trigger{position:relative;background:none;display:flex;flex-direction:column;align-items:center;font-size:18px;gap:8px; -webkit-tap-highlight-color:transparent}
 .mic{display:grid;place-items:center;width:132px;height:132px;margin:28px 0 32px;background:linear-gradient(155deg,#45f4c2,#0ed2a3);border-radius:50%;box-shadow:0 14px 32px #0cb88d24,0 0 0 13px #16e1ad1c,0 0 0 27px #16e1ad0c;transition:transform .15s}
 .trigger:active .mic{transform:scale(.95)}
-#resume{color:var(--muted);font-size:14px;font-weight:400}
-output{text-align:center}
-output:empty{display:none}
+#resume{position:absolute;top:100%;color:var(--muted);font-size:14px;font-weight:400}
+output{text-align:center;min-height:22px}
 .actions{gap:12px}
 .actions button{height:56px;border-radius:17px;font-size:17px}
 #commit{flex:1}
@@ -49,13 +51,11 @@ output:empty{display:none}
 .sheetButtons{display:grid;grid-template-columns:1fr 1.5fr;gap:12px;margin-top:22px}
 .sheetButtons button{min-height:52px;border-radius:16px}
 #dismiss{background:#edf3f1}
-@keyframes openEditor{from{opacity:0;transform:translateY(8px)}}
-@keyframes showMic{from{opacity:0;transform:scale(.95)}}
 @keyframes showSheet{from{opacity:0;transform:translateY(28px)}}
 @keyframes fade{from{opacity:0}}
 @media(prefers-reduced-motion:no-preference){
-  #draft,#collapse,#commit{animation:openEditor .16s ease-out}
-  .trigger{animation:showMic .2s ease-out}
+  #draft,#collapse,#trigger{transition:opacity 100ms ease-out,visibility 0s}
+  #draft[inert],#collapse[inert],#trigger[inert]{transition-delay:0s,100ms}
   #sheet[open]{animation:showSheet .19s cubic-bezier(.2,.75,.2,1)}
   #sheet[open]::backdrop{animation:fade .16s ease-out}
 }

@@ -393,7 +393,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	rect := win.RECT{Right: d.px(460), Bottom: d.px(556)}
 	user.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), uintptr(style), 0, 0)
 	width, height := rect.Right-rect.Left, rect.Bottom-rect.Top
-	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.2.1"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
+	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.2.2"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
 	if d.hwnd == 0 {
 		fatal(fmt.Errorf("无法创建桌面窗口"))
 	}

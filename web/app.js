@@ -11,33 +11,44 @@ keyboard();
 
 function keyboard() {
   const draft = $("draft");
-  const main = document.querySelector("main");
+  const trigger = $("trigger");
+  const dock = $("dock");
   const sheet = $("sheet");
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(error => console.warn("PWA", error));
   }
   const tailnet = location.hostname.endsWith(".ts.net");
   const storage = localStorage;
-  // 部分手机浏览器弹出软键盘时只缩小可视区域。
+  // Keep the layout viewport and microphone fixed. Only the dock follows
+  // intermediate keyboard frames; reflow the text once the viewport settles.
   const viewport = window.visualViewport;
-  let closedHeight = 0, keyboardShown = false, frame = 0;
+  let editing = false, keyboardShown = false, frame = 0, settle = 0;
+  let closedHeight = 0, inset = 0;
   if (viewport) {
     const resize = () => {
       frame = 0;
       if (viewport.scale !== 1) return;
-      const height = Math.round(viewport.height);
-      if (main.style.height !== `${height}px`) main.style.height = `${height}px`;
-      if (draft.hidden) return;
-      if (closedHeight - height > 130) keyboardShown = true;
-      if (keyboardShown && height >= closedHeight - 60) {
-        keyboardShown = false;
-        if (!draft.value && !composing && !sheet.open) collapse();
+      const bottom = Math.max(0, Math.round(innerHeight - viewport.height - viewport.offsetTop));
+      if (inset !== bottom) {
+        if (!inset || !bottom) dock.classList.toggle("raised", bottom > 0);
+        inset = bottom;
+        dock.style.transform = bottom ? `translate3d(0,-${bottom}px,0)` : "";
       }
+      if (editing && closedHeight - viewport.height > 130) keyboardShown = true;
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        draft.style.height = inset ? `max(64px, calc(100% - ${inset}px))` : "";
+        if (editing && keyboardShown && viewport.height >= closedHeight - 60) {
+          keyboardShown = false;
+          if (!draft.value && !composing && !sheet.open) collapse();
+        }
+      }, 75);
     };
-    viewport.addEventListener("resize", () => {
-      if (!frame) frame = requestAnimationFrame(resize);
-    });
-    resize();
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(resize); };
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    schedule();
   }
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2,"0")).join("");
   let code = /^[a-f0-9]{64}$/.test(fragment) ? fragment : "";
@@ -46,32 +57,33 @@ function keyboard() {
   let pending, current = {}, notice = "", lastAck = 0;
   let draftTarget = "";
   let review = null;
-  function collapse() {
-    if (draft.hidden) return;
-    if (keyboardShown && closedHeight) main.style.height = `${closedHeight}px`;
-    draft.blur();
+  function setEditing(value) {
+    if (editing === value) return;
+    editing = value;
     keyboardShown = false;
-    draft.hidden = true;
-    $("collapse").hidden = true;
-    $("trigger").hidden = false;
-    $("trigger").setAttribute("aria-expanded","false");
+    if (editing) {
+      closedHeight = viewport?.height || innerHeight;
+      if (notice.startsWith("已发送")) notice = "";
+    } else {
+      draft.blur();
+    }
+    draft.toggleAttribute("inert", !editing);
+    $("collapse").toggleAttribute("inert", !editing);
+    trigger.toggleAttribute("inert", editing);
+    trigger.setAttribute("aria-expanded", String(editing));
     render();
+    // Stay inside the trusted click handler for iOS keyboard activation.
+    if (editing) draft.focus({preventScroll:true});
   }
-  $("trigger").onclick = () => {
-    closedHeight = viewport?.height || innerHeight;
-    $("trigger").hidden = true;
-    $("trigger").setAttribute("aria-expanded","true");
-    $("collapse").hidden = false;
-    draft.hidden = false;
-    draft.focus({preventScroll:true});
-    render();
-  };
+  function collapse() { setEditing(false); }
+  trigger.onclick = () => setEditing(true);
+  $("collapse").onpointerdown = event => event.preventDefault();
   $("collapse").onclick = collapse;
   draft.onkeydown = event => {
     if (event.key === "Escape" && !event.isComposing) collapse();
   };
   document.querySelector(".topline").onclick = event => {
-    if (!draft.hidden && !event.target.closest("button")) collapse();
+    if (editing && !event.target.closest("button")) collapse();
   };
   $("pairForm").onsubmit = event => {
     event.preventDefault();
@@ -93,7 +105,7 @@ function keyboard() {
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
     $("actions").hidden = !online;
-    $("commit").hidden = !draft.value || draft.hidden;
+    $("commit").hidden = !draft.value || !editing;
     $("enter").disabled = $("commit").disabled = paused || !online || !current.ID || !!pending || !!review;
     $("commit").textContent = pending?.type === "commit" ? "正在输入…" : "输入到电脑";
     $("note").textContent = notice || (online && !current.ID ? "请点进电脑上的输入框" : "");
@@ -106,10 +118,6 @@ function keyboard() {
     ws.send(JSON.stringify(packet));
     if (type !== "heartbeat") render();
   }
-  draft.onfocus = () => {
-    if (notice.startsWith("已发送")) notice = "";
-    render();
-  };
   draft.oninput = () => {
     draftTarget = draft.value ? draftTarget || current.ID : "";
     if (online) notice = "";
