@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/png"
+	"os"
 	"runtime"
 	"time"
 	"unsafe"
@@ -19,7 +20,7 @@ const (
 	pauseID
 	resetID
 	startID
-	hideID
+	trayCheckID
 	exitID
 	nextID
 )
@@ -33,6 +34,8 @@ type desktop struct {
 	hwnd, status, qr, pin, details, address, pause, reset, start win.HWND
 	tray                                                         win.NOTIFYICONDATA
 	trayReady                                                    bool
+	trayCheck                                                    win.HWND
+	keepRunning                                                  bool
 	taskbar                                                      uint32
 	dpi                                                          int32
 	labels                                                       map[win.HWND]string
@@ -82,10 +85,18 @@ func (d *desktop) controls() {
 	d.pin = d.label(310, 36, 20)
 	d.address = d.label(352, 40, 14)
 	d.details = d.label(394, 48, 13)
-	d.pause = d.button(pauseID, "暂停输入", 22, 448, 128)
-	d.reset = d.button(resetID, "刷新配对码", 163, 448, 134)
-	d.button(hideID, "后台运行", 310, 448, 128)
-	d.start = d.control("BUTTON", "登录 Windows 时启动并隐藏到托盘", startID, win.BS_AUTOCHECKBOX|win.WS_TABSTOP, 25, 499, 310, 28, 14)
+	d.pause = d.button(pauseID, "暂停输入", 22, 442, 201)
+	d.reset = d.button(resetID, "刷新配对码", 237, 442, 201)
+	d.trayCheck = d.control("BUTTON", "关闭或最小化时继续在系统托盘运行", trayCheckID, win.BS_AUTOCHECKBOX|win.WS_TABSTOP, 25, 488, 310, 26, 14)
+	d.keepRunning = true
+	if err := readPrivate(privatePath("tray-on-close"), &d.keepRunning); err != nil && !os.IsNotExist(err) {
+		win.MessageBox(d.hwnd, wide("无法读取托盘设置，已恢复默认值。"), wide(appName), win.MB_ICONWARNING)
+		d.keepRunning = true
+	}
+	if d.keepRunning {
+		win.SendMessage(d.trayCheck, win.BM_SETCHECK, 1, 0)
+	}
+	d.start = d.control("BUTTON", "登录 Windows 时启动并隐藏到托盘", startID, win.BS_AUTOCHECKBOX|win.WS_TABSTOP, 25, 516, 310, 26, 14)
 	if startupEnabled() {
 		win.SendMessage(d.start, win.BM_SETCHECK, 1, 0)
 	}
@@ -159,7 +170,7 @@ func (d *desktop) refresh() {
 	d.text(d.address, url)
 	status := mode + "   ·   等待手机配对"
 	info := "扫码并使用手机输入法"
-	second := "连接后可关闭此窗口，服务将在托盘运行"
+	second := ""
 	remaining := int(time.Until(deadline).Seconds())
 	qr := ""
 	switch {
@@ -261,8 +272,18 @@ func (d *desktop) action(id uintptr) {
 		}
 	case nextID:
 		d.host = (d.host + 1) % len(d.hosts)
-	case hideID:
-		d.hide()
+	case trayCheckID:
+		enabled := win.SendMessage(d.trayCheck, win.BM_GETCHECK, 0, 0) == 1
+		err = writePrivate(privatePath("tray-on-close"), enabled)
+		if err == nil {
+			d.keepRunning = enabled
+		} else {
+			var previous uintptr
+			if d.keepRunning {
+				previous = 1
+			}
+			win.SendMessage(d.trayCheck, win.BM_SETCHECK, previous, 0)
+		}
 	case exitID:
 		win.DestroyWindow(d.hwnd)
 		return
@@ -310,10 +331,14 @@ func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 		}
 		return 0
 	case win.WM_CLOSE:
-		d.hide()
+		if d.keepRunning {
+			d.hide()
+		} else {
+			win.DestroyWindow(hwnd)
+		}
 		return 0
 	case win.WM_SYSCOMMAND:
-		if w&0xfff0 == win.SC_MINIMIZE {
+		if d.keepRunning && w&0xfff0 == win.SC_MINIMIZE {
 			d.hide()
 			return 0
 		}
@@ -365,10 +390,10 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 		fatal(fmt.Errorf("无法注册窗口"))
 	}
 	style := uint32(win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX)
-	rect := win.RECT{Right: d.px(460), Bottom: d.px(546)}
+	rect := win.RECT{Right: d.px(460), Bottom: d.px(556)}
 	user.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), uintptr(style), 0, 0)
 	width, height := rect.Right-rect.Left, rect.Bottom-rect.Top
-	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.2.0"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
+	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.2.1"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
 	if d.hwnd == 0 {
 		fatal(fmt.Errorf("无法创建桌面窗口"))
 	}

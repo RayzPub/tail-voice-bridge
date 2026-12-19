@@ -54,8 +54,7 @@ func TestDesktopLifecycle(t *testing.T) {
 		waitFor(func() bool { hwnd = win.FindWindow(wide(className), nil); return hwnd != 0 })
 		return cmd, hwnd
 	}
-	exit := func(cmd *exec.Cmd, hwnd win.HWND) {
-		win.PostMessage(hwnd, win.WM_COMMAND, exitID, 0)
+	waitExit := func(cmd *exec.Cmd) {
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		select {
@@ -71,13 +70,29 @@ func TestDesktopLifecycle(t *testing.T) {
 	}
 	cmd, h := launch(false)
 	waitFor(func() bool { return win.IsWindowVisible(h) })
+	box := win.GetDlgItem(h, trayCheckID)
+	if box == 0 || win.SendMessage(box, win.BM_GETCHECK, 0, 0) != 1 {
+		t.Fatal("tray checkbox should default to checked")
+	}
 	win.PostMessage(h, win.WM_CLOSE, 0, 0)
 	waitFor(func() bool { return !win.IsWindowVisible(h) })
 	if err := exec.Command(exe).Run(); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(func() bool { return win.IsWindowVisible(h) })
-	exit(cmd, h)
+	win.SendMessage(box, win.BM_CLICK, 0, 0)
+	win.PostMessage(h, win.WM_SYSCOMMAND, win.SC_MINIMIZE, 0)
+	waitFor(func() bool { return win.IsIconic(h) && win.IsWindowVisible(h) })
+	win.PostMessage(h, win.WM_CLOSE, 0, 0)
+	waitExit(cmd)
+	cmd, h = launch(false)
+	waitFor(func() bool { return win.IsWindowVisible(h) })
+	box = win.GetDlgItem(h, trayCheckID)
+	if box == 0 || win.SendMessage(box, win.BM_GETCHECK, 0, 0) != 0 {
+		t.Fatal("tray preference was not saved")
+	}
+	win.PostMessage(h, win.WM_CLOSE, 0, 0)
+	waitExit(cmd)
 	b := &bridge{store: privatePath("test.example.ts.net-19445")}
 	if err := b.save(token(), 0, false); err != nil {
 		t.Fatal(err)
@@ -88,5 +103,6 @@ func TestDesktopLifecycle(t *testing.T) {
 	if win.IsWindowVisible(h) {
 		t.Fatal("background window should be hidden")
 	}
-	exit(cmd, h)
+	win.PostMessage(h, win.WM_COMMAND, exitID, 0)
+	waitExit(cmd)
 }
