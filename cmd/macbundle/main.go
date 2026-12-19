@@ -21,6 +21,7 @@ import (
 var plist []byte
 
 const bundle = "TailVoiceBridge.app"
+const output = "dist/macos"
 const executable = "Contents/MacOS/TailVoiceBridge"
 
 func must(err error) {
@@ -30,12 +31,21 @@ func must(err error) {
 }
 func read(path string) []byte { b, e := os.ReadFile(path); must(e); return b }
 func build(arch string) []byte {
-	path := filepath.Join("dist", "TailVoiceBridge-"+arch)
+	tmp, err := os.MkdirTemp("", "tvb-mac-")
+	must(err)
+	path := filepath.Join(tmp, "TailVoiceBridge-"+arch)
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w", "-o", path, ".")
 	cmd.Env = append(os.Environ(), "GOOS=darwin", "GOARCH="+arch, "CGO_ENABLED=0")
 	cmd.Stderr = os.Stderr
-	must(cmd.Run())
-	return read(path)
+	err = cmd.Run()
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
+	}
+	cleanup := os.RemoveAll(tmp)
+	must(err)
+	must(cleanup)
+	return data
 }
 func universal() []byte {
 	const alignment = 1 << 14
@@ -64,7 +74,7 @@ func universal() []byte {
 	return out
 }
 func main() {
-	root := filepath.Join("dist", bundle)
+	root := filepath.Join(output, bundle)
 	for _, dir := range []string{"Contents/MacOS", "Contents/Resources"} {
 		must(os.MkdirAll(filepath.Join(root, dir), 0755))
 	}
@@ -80,7 +90,11 @@ func main() {
 		c.Stderr = os.Stderr
 		must(c.Run())
 	}
-	path := "dist/TailVoiceBridge-macOS-universal.zip"
+	name := "TailVoiceBridge-macOS-universal.zip"
+	if runtime.GOOS != "darwin" {
+		name = "TailVoiceBridge-macOS-universal-unsigned.zip"
+	}
+	path := filepath.Join(output, name)
 	file, err := os.Create(path)
 	must(err)
 	w := zip.NewWriter(file)

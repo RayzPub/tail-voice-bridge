@@ -24,7 +24,7 @@ Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL a
 go run ./cmd/macbundle
 ```
 
-输出 `dist/TailVoiceBridge.app` 和 `dist/TailVoiceBridge-macOS-universal.zip`。打包工具交叉编译 `darwin/amd64` 与 `darwin/arm64`，生成单个 Universal Mach-O 并保留 ZIP 中的可执行权限。在 macOS 上构建会运行系统 `codesign` 做本机临时签名；从 Windows 构建的原始产物需要在 Mac 上签名后再分发。GitHub Actions 的 macOS 工作流也会构建并校验临时签名。
+输出到 `dist/macos/`，包含 `TailVoiceBridge.app` 和通用版 ZIP。Intel 和 Apple Silicon 的中间文件在打包后自动清理。macOS 构建会用 `codesign` 临时签名，生成 `TailVoiceBridge-macOS-universal.zip`。跨平台构建生成 `TailVoiceBridge-macOS-universal-unsigned.zip`，请在 Mac 上签名后再分发。GitHub Actions 的 macOS 工作流也会构建并校验临时签名。
 
 WSM 测试可用其应用安装功能导入 ZIP。虚拟机内的局域网地址可能位于 NAT 后，手机未必可达。要从手机直接连接虚拟机，需先配置可达的虚拟网络或在虚拟机内使用 Tailscale。Windows 宿主的服务与 Mac 客户端分别运行。
 
@@ -33,10 +33,10 @@ WSM 测试可用其应用安装功能导入 ZIP。虚拟机内的局域网地址
 需要 Windows 10/11 x64 和 Go 1.25 或更高版本。在项目根目录用 PowerShell 执行：
 
 ```powershell
-go build -trimpath -ldflags "-H windowsgui -s -w" -o TailVoiceBridge.exe .
+go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/windows/TailVoiceBridge.exe .
 ```
 
-双击 `TailVoiceBridge.exe` 打开原生配对窗口。手机网页已嵌入程序，无需 CMD、桌面浏览器或 Node.js。选择下面一种连接方式即可。
+双击 `dist\windows\TailVoiceBridge.exe` 打开原生配对窗口。重新构建前请先退出托盘中的客户端。手机网页已嵌入程序，无需 CMD、桌面浏览器或 Node.js。选择下面一种连接方式即可。
 
 ## 桌面客户端与长期授权
 
@@ -52,7 +52,7 @@ go build -trimpath -ldflags "-H windowsgui -s -w" -o TailVoiceBridge.exe .
 
    ```powershell
    tailscale serve --bg --https=9445 http://127.0.0.1:18765
-   .\TailVoiceBridge.exe
+   .\dist\windows\TailVoiceBridge.exe
    ```
 
 3. 客户端检查默认安装目录下的 Tailscale CLI，发现上述 Serve 路由后仅监听回环地址。确认窗口显示「Tailscale」。手机打开窗口中显示的 `https://<设备域名>:9445/`。Android 在 Chrome 菜单选「安装应用」，iPhone 在 Safari 分享菜单选「添加到主屏幕」。
@@ -62,14 +62,14 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 
 ### 方式二：局域网直连
 
-1. 未发现匹配的 Serve 路由时默认使用局域网。也可在退出已有实例后运行 `.\TailVoiceBridge.exe -lan`。
+1. 未发现匹配的 Serve 路由时默认使用局域网。也可在退出已有实例后运行 `.\dist\windows\TailVoiceBridge.exe -lan`。
 2. 手机和电脑连接同一可信网络。通过「切换地址」选择电脑的局域网 IPv4 地址，避开 `127.0.0.1` 和虚拟网卡。防火墙仅在可信专用网络放行 TCP 8765。
 3. 手机扫码。默认复用自签名证书，地址集合变化或临近过期时会重新生成。请核对电脑窗口显示的 SHA-256 指纹。若手机无法核对或拒绝连接，请使用受信任的证书或上述 Tailscale 方式。
 
 可指定监听地址、可解析的域名和匹配的 PEM 证书及私钥：
 
 ```powershell
-.\TailVoiceBridge.exe -listen 192.168.1.20:8765 -host pc.example.org -cert pc.crt -key pc.key
+.\dist\windows\TailVoiceBridge.exe -listen 192.168.1.20:8765 -host pc.example.org -cert pc.crt -key pc.key
 ```
 
 ## 第一次输入
@@ -104,7 +104,7 @@ go vet ./...
 go test -v ./...
 ```
 
-测试使用模拟输入检查窗口变化和重复提交，另有实际 TLS WebSocket 和 DPAPI 测试。退出已有客户端后，可设置 `$env:TVB_GUI_TEST=(Resolve-Path .\TailVoiceBridge.exe).Path`，再运行 `go test -count=1 -run TestDesktopLifecycle`，测试原生窗口、后台运行和再次启动。不会向开发者正在使用的窗口注入测试文字。
+测试使用模拟输入检查窗口变化和重复提交，另有实际 TLS WebSocket 和 DPAPI 测试。退出已有客户端后，可设置 `$env:TVB_GUI_TEST=(Resolve-Path .\dist\windows\TailVoiceBridge.exe).Path`，再运行 `go test -count=1 -run TestDesktopLifecycle`，测试原生窗口、后台运行和再次启动。不会向开发者正在使用的窗口注入测试文字。
 
 ## 许可证
 
