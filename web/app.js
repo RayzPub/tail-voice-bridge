@@ -7,63 +7,7 @@ function statusText(text, online) {
   $("status").classList.toggle("online", online);
 }
 
-if ($("host")) dashboard();
-else keyboard();
-
-function dashboard() {
-  if (fragment) sessionStorage.admin = fragment;
-  let busy = false, paired = false, refresh = true, revoke = false;
-  $("host").onchange = () => { refresh = true; poll(); };
-  $("reset").onclick = () => {
-    if (paired && !confirm("撤销当前手机的输入权限并生成新二维码？")) return;
-    revoke = true;
-    poll();
-  };
-  async function poll() {
-    if (busy) return;
-    busy = true;
-    const host = $("host").value;
-    const reset = revoke;
-    const query = new URLSearchParams();
-    if (refresh || reset) query.set("qr", host);
-    if (reset) query.set("reset", "1");
-    refresh = revoke = false;
-    try {
-      const res = await fetch("/manage?" + query, {
-        method:"POST", headers:{Authorization:"Bearer " + sessionStorage.admin}
-      });
-      if (!res.ok) throw Error();
-      const data = await res.json();
-      paired = data.paired;
-      if (!$("host").length) {
-        for (const ip of data.hosts) $("host").add(new Option(`${ip}:${data.port}`, ip));
-      }
-      $("host").disabled = paired;
-      $("finger").closest("details").hidden = !!data.serve;
-      $("finger").textContent = data.fingerprint || "";
-      $("pairPin").hidden = !data.serve || paired;
-      $("pairPin").textContent = data.pin ? `配对码 ${data.pin}` : "请刷新二维码";
-      statusText(data.online ? "手机已连接" : paired ? "手机离线" : "等待配对", data.online);
-      $("headline").textContent = paired ? "手机语音键盘" : "连接你的手机";
-      $("step").textContent = paired ? "已配对 1 台手机" : "扫码配对";
-      $("guide").textContent = paired ? "点进电脑上的输入框。轻触手机页面打开键盘，用输入法的麦克风说话，再点「输入到电脑」。" :
-        data.serve ? "手机连接 Tailscale 后扫码。也可先安装到桌面，再打开应用输入配对码。" :
-        "连接同一 Wi-Fi 或 Tailscale，用系统相机扫码。若浏览器提示证书不受信任，请先核对下方指纹。";
-      $("reset").textContent = paired ? "撤销授权并重新配对" : "刷新二维码";
-      if (data.qr) $("qr").src = "data:image/png;base64," + data.qr;
-      $("qr").hidden = paired || data.expires <= 0;
-      $("placeholder").hidden = !$("qr").hidden;
-      $("placeholder").textContent = paired ? (data.online ? "✓  已安全连接" : "等待手机重连") : "二维码已过期";
-      $("timer").textContent = $("qr").hidden ? "" : `有效期 ${Math.floor(data.expires/60)}:${String(data.expires%60).padStart(2,"0")}`;
-    } catch {
-      statusText("服务不可用，请检查控制台", false);
-      $("qr").hidden = true;
-      refresh = true;
-    } finally { busy = false; }
-  }
-  poll();
-  setInterval(poll, 500);
-}
+keyboard();
 
 function keyboard() {
   const draft = $("draft");
@@ -73,7 +17,7 @@ function keyboard() {
     navigator.serviceWorker.register("/sw.js").catch(error => console.warn("PWA", error));
   }
   const tailnet = location.hostname.endsWith(".ts.net");
-  const storage = tailnet ? localStorage : sessionStorage;
+  const storage = localStorage;
   // 部分手机浏览器弹出软键盘时只缩小可视区域。
   const viewport = window.visualViewport;
   let closedHeight = 0, keyboardShown = false, frame = 0;
@@ -98,7 +42,7 @@ function keyboard() {
   const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), x => x.toString(16).padStart(2,"0")).join("");
   let code = /^[a-f0-9]{64}$/.test(fragment) ? fragment : "";
   let sessionId = code ? newId() : storage.sessionId;
-  let ws, last = 0, online = false, composing = false;
+  let ws, last = 0, online = false, composing = false, paused = false;
   let pending, current = {}, notice = "", lastAck = 0;
   let draftTarget = "";
   let review = null;
@@ -141,16 +85,16 @@ function keyboard() {
     connect();
   };
   function render() {
-    if (review && (!online || current.ID !== review.target)) {
+    if (review && (paused || !online || current.ID !== review.target)) {
       cancelReview();
       notice = "连接或目标窗口发生变化，已取消发送";
     }
-    if (online) statusText(current.Name || "已连接", true);
+    if (online) statusText(paused ? "电脑已暂停输入" : current.Name || "已连接", !paused);
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
     $("actions").hidden = !online;
     $("commit").hidden = !draft.value || draft.hidden;
-    $("enter").disabled = $("commit").disabled = !online || !current.ID || !!pending || !!review;
+    $("enter").disabled = $("commit").disabled = paused || !online || !current.ID || !!pending || !!review;
     $("commit").textContent = pending?.type === "commit" ? "正在输入…" : "输入到电脑";
     $("note").textContent = notice || (online && !current.ID ? "请点进电脑上的输入框" : "");
   }
@@ -233,7 +177,7 @@ function keyboard() {
     if (!sessionId) {
       statusText("未配对", false);
       $("pairForm").hidden = !tailnet;
-      notice = tailnet ? "" : "请扫描电脑管理页的二维码";
+      notice = tailnet ? "" : "请扫描电脑客户端的二维码";
       render();
       return;
     }
@@ -245,7 +189,8 @@ function keyboard() {
     ws.onmessage = event => {
       const a = JSON.parse(event.data);
       lastAck = Date.now();
-      const changed = !online || current.ID !== a.current.ID;
+      const changed = !online || current.ID !== a.current.ID || paused !== a.paused;
+      paused = a.paused;
       current = a.current;
       last = Math.max(last, a.last);
       if (!online) {
@@ -276,7 +221,11 @@ function keyboard() {
         if (storage.sessionId === sessionId) storage.removeItem("sessionId");
         $("pairForm").hidden = !tailnet;
         statusText("配对失效", false);
-        notice = tailnet ? "请在电脑管理页刷新配对码" : "请在电脑刷新二维码后重新扫码";
+        notice = tailnet ? "请在电脑客户端查看配对码" : "请在电脑刷新二维码后重新扫码";
+      } else if (event.code === 4010) {
+        statusText("授权保存失败", false);
+        notice = "请检查电脑本地存储后重试";
+        $("pairForm").hidden = !tailnet;
       } else {
         statusText("重连中", false);
         setTimeout(connect, 1600);

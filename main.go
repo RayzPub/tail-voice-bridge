@@ -8,23 +8,20 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"log"
 	"math/big"
 	"net"
 	"net/http"
-	"os/exec"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/skip2/go-qrcode"
 )
 
 //go:embed web/*
@@ -42,6 +39,9 @@ type bridge struct {
 	serve                  bool
 	pin                    string
 	attempts               int
+	store                  string
+	paused                 bool
+	storageErr             error
 }
 
 func (b *bridge) reset() {
@@ -53,6 +53,8 @@ func (b *bridge) reset() {
 	b.session = ""
 	b.preview = ""
 	b.last = 0
+	b.paused = false
+	b.storageErr = nil
 	b.code = token()
 	if b.serve {
 		n, err := rand.Int(rand.Reader, big.NewInt(100000000))
@@ -91,6 +93,11 @@ func (b *bridge) pair(m message) bool {
 			return false
 		}
 	}
+	if err := b.save(m.SessionID, 0, false); err != nil {
+		b.storageErr = err
+		return false
+	}
+	b.storageErr = nil
 	b.pin = ""
 	b.code = ""
 	b.session = m.SessionID
@@ -121,6 +128,9 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		}
 		b.bound = t
 	case "key", "commit":
+		if b.paused {
+			return "电脑已暂停输入，请在托盘恢复"
+		}
 		if b.bound.ID != "" && t.ID != b.bound.ID {
 			return "焦点已变化，请切回锁定窗口"
 		}
@@ -137,6 +147,12 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		} else if keys[m.Key] == 0 || (m.Key == "Enter" || m.Key == "Ctrl+C") && !m.Confirm {
 			return "按键未授权"
 		}
+		// Reserve the sequence before the irreversible Windows input event.
+		if err := b.save(b.session, b.last, false); err != nil {
+			b.storageErr = err
+			return "授权记录写入失败，未执行输入"
+		}
+		b.storageErr = nil
 		if err := send(t, m); err != nil {
 			return err.Error()
 		}
@@ -179,8 +195,12 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		result := ""
 		if first {
 			if !b.pair(m) {
+				code := 4003
+				if b.storageErr != nil {
+					code = 4010
+				}
 				b.Unlock()
-				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4003, "pair"), time.Now().Add(time.Second))
+				c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, "pair"), time.Now().Add(time.Second))
 				return
 			}
 			if b.active != nil {
@@ -194,7 +214,7 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result = b.handle(m, foreground(), inject)
 		}
-		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound}
+		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
 		b.Unlock()
 		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if c.WriteJSON(reply) != nil {
@@ -217,7 +237,7 @@ func certificate(hosts []string) tls.Certificate {
 
 func must(err error) {
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 }
 
@@ -277,14 +297,27 @@ func main() {
 	domain := flag.String("host", "", "DNS name for QR")
 	chain := flag.String("cert", "", "TLS PEM certificate")
 	key := flag.String("key", "", "TLS PEM key")
-	open := flag.Bool("open", true, "open desktop dashboard")
+	background := flag.Bool("background", false, "start minimized to tray")
+	lan := flag.Bool("lan", false, "use LAN instead of Tailscale auto-detection")
 	servePort := flag.Int("serve-port", 0, "Tailscale Serve HTTPS port (requires loopback listen and -host)")
 	flag.Parse()
+	if !singleInstance() {
+		return
+	}
+	if !*lan && *servePort == 0 && *addr == ":8765" && *domain == "" && *chain == "" && *key == "" {
+		d, err := detectServe()
+		must(err)
+		if d != "" {
+			*domain = d
+			*servePort = 9445
+			*addr = "127.0.0.1:18765"
+		}
+	}
 	ln, err := net.Listen("tcp4", *addr)
 	must(err)
 	ip := ln.Addr().(*net.TCPAddr).IP
 	if *servePort != 0 && (!ip.IsLoopback() || !strings.HasSuffix(*domain, ".ts.net") || *servePort < 1 || *servePort > 65535 || *chain != "" || *key != "") {
-		log.Fatal("Serve requires a loopback listener, .ts.net host and valid port, without certificate flags")
+		fatal(fmt.Errorf("Serve requires a loopback listener, .ts.net host and valid port, without certificate flags"))
 	}
 	hosts := []string{}
 	if ip.IsUnspecified() {
@@ -305,9 +338,19 @@ func main() {
 	if ip.IsUnspecified() {
 		hosts = append(hosts, "127.0.0.1")
 	}
-	cert := certificate(hosts)
+	var cert tls.Certificate
 	if *chain != "" || *key != "" {
+		if *chain == "" || *key == "" {
+			fatal(fmt.Errorf("请同时指定 -cert 和 -key"))
+		}
+		*chain, err = filepath.Abs(*chain)
+		must(err)
+		*key, err = filepath.Abs(*key)
+		must(err)
 		cert, err = tls.LoadX509KeyPair(*chain, *key)
+		must(err)
+	} else if *servePort == 0 {
+		cert, err = localCertificate(hosts)
 		must(err)
 	}
 	if *domain != "" {
@@ -319,6 +362,12 @@ func main() {
 		port = *servePort
 	}
 	b.reset()
+	scope := fmt.Sprintf("lan-%d", port)
+	if *domain != "" {
+		scope = fmt.Sprintf("%s-%d", *domain, port)
+	}
+	b.store = privatePath(scope)
+	must(b.restore())
 	mobile := site("phone")
 	mobile.HandleFunc("GET /ws", b.socket)
 	go func() {
@@ -335,52 +384,18 @@ func main() {
 		}
 		must(server(restrict(mobile)).Serve(tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})))
 	}()
-	local, err := net.Listen("tcp4", "127.0.0.1:0")
-	must(err)
-	secret := token()
-	desk := site("desktop")
-	desk.HandleFunc("POST /manage", func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != local.Addr().String() || r.Header.Get("Authorization") != "Bearer "+secret {
-			http.Error(w, "Forbidden", 403)
-			return
-		}
-		b.Lock()
-		defer b.Unlock()
-		if r.URL.Query().Has("reset") {
-			b.reset()
-		}
-		state := map[string]any{"hosts": hosts, "port": port, "fingerprint": fmt.Sprintf("%X", sha256.Sum256(cert.Certificate[0])), "paired": b.session != "", "online": b.active != nil, "preview": b.preview, "bound": b.bound, "expires": int(time.Until(b.deadline).Seconds())}
-		if b.serve {
-			state["serve"] = true
-			delete(state, "fingerprint")
-			if b.attempts > 0 && time.Now().Before(b.deadline) {
-				state["pin"] = b.pin
-			}
-		}
-		if b.code != "" && time.Now().Before(b.deadline) && r.URL.Query().Has("qr") {
-			h := r.URL.Query().Get("qr")
-			if h == "" {
-				h = hosts[0]
-			}
-			for _, host := range hosts {
-				if h == host {
-					png, e := qrcode.Encode(fmt.Sprintf("https://%s:%d/#%s", h, port, b.code), qrcode.Medium, 400)
-					if e == nil {
-						state["qr"] = base64.StdEncoding.EncodeToString(png)
-					}
-					break
-				}
-			}
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(state)
-	})
-	url := "http://" + local.Addr().String() + "/#" + secret
-	fmt.Println("TailVoiceBridge | Close this console to stop.\nPrivate dashboard:", url)
-	if *open {
-		if err := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start(); err != nil {
-			log.Print(err)
-		}
+	fingerprint := ""
+	if !b.serve {
+		fingerprint = fmt.Sprintf("%X", sha256.Sum256(cert.Certificate[0]))
 	}
-	must(server(desk).Serve(local))
+	exe, err := os.Executable()
+	must(err)
+	startArgs := []string{exe, "-background", "-listen", *addr, "-host", *domain, "-serve-port", fmt.Sprint(*servePort)}
+	if *servePort == 0 {
+		startArgs = append(startArgs, "-lan")
+	}
+	if *chain != "" {
+		startArgs = append(startArgs, "-cert", *chain, "-key", *key)
+	}
+	runDesktop(b, hosts, port, fingerprint, *background, startArgs)
 }
