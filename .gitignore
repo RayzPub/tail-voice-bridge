@@ -1,0 +1,27 @@
+# Local builds and test output
+*.exe
+*.exe~
+*.test
+*.out
+*.log
+/dist/
+/bin/
+/PWA-preview.png
+
+# Local configuration, credentials and certificates
+.env
+.env.*
+*.local.*
+*.crt
+*.cer
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Editor and OS state
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

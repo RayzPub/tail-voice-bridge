@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "TailVoiceBridge 语音键盘",
+  "short_name": "TailVoiceBridge",
+  "description": "用手机输入法将文字发送到电脑当前窗口",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#fafcfb",
+  "background_color": "#fafcfb",
+  "icons": [
+    {"src":"/icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"/icon-512.png","sizes":"512x512","type":"image/png"},
+    {"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}
