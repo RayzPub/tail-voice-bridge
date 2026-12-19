@@ -130,16 +130,15 @@ function keyboard() {
     sheet.close();
     $("excerpt").textContent = "";
   }
-  function showReview(action, warning) {
+  function showReview(text, warning) {
     if (review || pending || !online || !current.ID) return;
-    const isKey = action.type === "key";
-    review = {...action, target:current.ID};
+    review = {text, target:current.ID};
     $("destination").textContent = current.Name;
-    $("sheetTitle").textContent = isKey ? "发送回车键？" : "确认输入这段文字？";
-    $("accept").textContent = isKey ? "发送 Enter ↵" : "确认输入";
+    $("sheetTitle").textContent = "确认输入这段文字？";
+    $("accept").textContent = "确认输入";
     $("risk").textContent = warning;
-    $("excerpt").hidden = isKey;
-    $("excerpt").textContent = action.text || "";
+    $("excerpt").hidden = false;
+    $("excerpt").textContent = text;
     draft.blur();
     sheet.showModal();
     $("excerpt").scrollTop = 0;
@@ -152,19 +151,19 @@ function keyboard() {
   };
   $("accept").onclick = () => {
     if (!review) return;
-    const {type, ...packet} = review;
+    const packet = review;
     cancelReview();
     if (!online || ws.readyState !== WebSocket.OPEN || packet.target !== current.ID ||
-        (type === "commit" && packet.text !== draft.value)) {
+        packet.text !== draft.value) {
       notice = "连接、窗口或草稿已变化，请重新确认";
       render();
       return;
     }
-    transmit(type, {...packet, confirm:true});
+    transmit("commit", {...packet, pressEnter:false, confirm:true});
   };
   $("enter").onclick = () => {
-    showReview({type:"key", key:"Enter"},
-      "回车可能执行电脑上的命令。" + (draft.value ? "手机草稿会保留，不会一起发送。" : ""));
+    if (paused || pending || review || !current.ID) return;
+    transmit("key", {key:"Enter", target:current.ID, confirm:true});
   };
   $("commit").onclick = () => {
     if (composing) draft.blur();
@@ -178,7 +177,7 @@ function keyboard() {
     const warnings = [];
     if (draftTarget !== current.ID) warnings.push("编辑期间目标窗口发生变化，请核对光标位置。");
     if (/[\n\t]/.test(text)) warnings.push("换行或制表符可能在终端执行命令。");
-    if (warnings.length) return showReview({type:"commit", text, pressEnter:false}, warnings.join("\n"));
+    if (warnings.length) return showReview(text, warnings.join("\n"));
     transmit("commit", {text, target:current.ID, pressEnter:false, confirm:true});
   };
   function connect() {
