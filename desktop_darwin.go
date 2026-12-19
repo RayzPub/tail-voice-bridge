@@ -68,10 +68,6 @@ func (d *macDesktop) action(name string) {
 	case "draftTick":
 		d.tickPreview()
 		return
-	case "insertDraft":
-		d.float.insert(d.b)
-		d.paintPreview()
-		return
 	case "show":
 		d.show()
 	case "quit":
@@ -127,7 +123,7 @@ func (d *macDesktop) action(name string) {
 }
 func (d *macDesktop) register() {
 	var methods []objc.MethodDef
-	for _, name := range []string{"tick", "show", "quit", "next", "login", "pause", "reset", "access", "background", "draftTick", "insertDraft"} {
+	for _, name := range []string{"tick", "show", "quit", "next", "login", "pause", "reset", "access", "background", "draftTick"} {
 		methods = append(methods, objc.MethodDef{Cmd: objc.RegisterName(name + ":"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { d.action(name) }})
 	}
 	methods = append(methods, objc.MethodDef{Cmd: objc.RegisterName("applicationShouldHandleReopen:hasVisibleWindows:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool { d.show(); return true }})

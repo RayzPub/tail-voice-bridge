@@ -41,6 +41,7 @@ func init() {
 	} {
 		purego.RegisterLibFunc(fn, purego.RTLD_DEFAULT, name)
 	}
+	initAX()
 }
 
 func cls(name string) objc.ID { return objc.ID(objc.GetClass(name)) }

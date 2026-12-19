@@ -55,6 +55,8 @@ function keyboard() {
   let ws, last = 0, online = false, composing = false, paused = false;
   let pending, current = {}, notice = "", lastAck = 0;
   let revision = "", timer, desktop = false;
+  let hint = "", live = false, blocked = false, synced = "";
+  const shortcut = () => current?.shortcut || "Ctrl + Alt + V";
   function setEditing(value) {
     if (editing === value) return;
     editing = value;
@@ -99,8 +101,8 @@ function keyboard() {
     if (online) statusText(paused ? "电脑已暂停输入" : current.Name || "已连接", !paused);
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
-    $("note").textContent = notice || (online && !desktop ? "请更新电脑客户端" :
-      online && !paused && editing ? "草稿实时同步 · 在电脑浮窗插入" : "");
+    $("note").textContent = blocked ? "已停止同步，请核对电脑并清空手机草稿" : notice || (online && !desktop ? "请更新电脑客户端" :
+      online && !paused && editing ? hint || `在电脑按 ${shortcut()} 开始同步或插入` : "");
   }
   function transmit(type, extra = {}) {
     if (!online || ws.readyState !== WebSocket.OPEN) return;
@@ -115,15 +117,28 @@ function keyboard() {
     const previous = revision;
     revision = "";
     if (!online || !desktop || paused) return;
-    if (!editing || document.hidden || !draft.value) {
+    if (!editing || document.hidden || blocked) {
       if (previous) transmit("cancel");
+      if (live && !blocked && synced === draft.value) draft.value = "";
+      live = false;
+      hint = "";
+      render();
       return;
     }
     revision = newId();
-    timer = setTimeout(() => transmit("update", {text:draft.value, draftId:revision}), 60);
+    if (!composing) timer = setTimeout(() => transmit("update", {text:draft.value, draftId:revision, inline:true}), 60);
   }
-  draft.oninput = () => { notice = ""; syncDraft(); render(); };
-  draft.oncompositionstart = () => { composing = true; };
+  draft.oninput = () => {
+    if (blocked && !draft.value) {
+      blocked = false;
+      transmit("cancel");
+      hint = "";
+    }
+    notice = "";
+    syncDraft();
+    render();
+  };
+  draft.oncompositionstart = () => { composing = true; clearTimeout(timer); };
   draft.oncompositionend = () => { composing = false; draft.oninput(); };
   document.addEventListener("visibilitychange", syncDraft);
   function connect() {
@@ -143,10 +158,22 @@ function keyboard() {
       const a = JSON.parse(event.data);
       lastAck = Date.now();
       const resync = !online || paused !== a.paused;
-      const changed = resync || current.ID !== a.current.ID;
+      const changed = resync || current.ID !== a.current.ID || hint !== a.hint || live !== !!a.inline;
       desktop = !!a.desktop;
+      hint = a.hint || "";
+      live = !!a.inline;
+      if (a.blocked && draft.value) blocked = true;
+      if (a.blocked && !draft.value && revision) {
+        revision = "";
+        transmit("cancel");
+        syncDraft();
+      }
+      if (live && a.synced === revision && !composing) synced = draft.value;
+      if (a.paused && synced && synced === draft.value) draft.value = "";
+      if (!live) synced = "";
       paused = a.paused;
       current = a.current;
+      current.shortcut = a.shortcut;
       last = Math.max(last, a.last);
       if (!online) {
         online = true;
@@ -156,21 +183,27 @@ function keyboard() {
       }
       if (resync) syncDraft();
       if (pending && pending.sequence === a.sequence) {
-        if (!a.error && pending.draftId === revision && !composing) {
+        if (!a.error && !live && pending.draftId === revision && !composing) {
           draft.value = "";
           revision = "";
+          syncDraft();
         }
-        notice = a.error || "已插入";
+        notice = a.error || (live ? "" : "已完成");
         pending = null;
       } else if (a.error) notice = a.error;
       if (a.requestId && a.draftId === revision && !pending && !paused &&
-          !composing && editing && !document.hidden && draft.value) {
-        transmit("approve", {requestId:a.requestId, draftId:revision});
+          !composing && editing && !document.hidden && !blocked) {
+        transmit("approve", {requestId:a.requestId, draftId:revision, inline:true});
       }
       if (changed || a.sequence || a.error) render();
     };
     ws.onclose = event => {
       online = false;
+      if (live && draft.value) {
+        blocked = true;
+        notice = "连接中断，请核对电脑内容并清空草稿";
+      }
+      live = false;
       syncDraft();
       if (pending) notice = "提交结果未知，请先核对电脑内容";
       pending = null;

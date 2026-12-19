@@ -60,6 +60,10 @@ type bridge struct {
 	sync.Mutex
 	code, session, preview string
 	draftID, requestID     string
+	edit                   *inlineEdit
+	candidate              *inlineEdit
+	blocked, inlineRequest bool
+	hint                   string
 	origin, destination    target
 	requestUntil           time.Time
 	deadline               time.Time
@@ -96,6 +100,7 @@ func (b *bridge) reset() {
 }
 
 type message struct {
+	Inline                                   bool
 	DraftID, RequestID                       string
 	Type, Code, SessionID, Text, Target, Key string
 	Sequence                                 int64
@@ -150,23 +155,57 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 	case "cancel":
 		b.clearDraft()
 	case "update":
-		if b.paused || m.Text == "" || strings.IndexFunc(m.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+		if b.blocked {
+			return conflict
+		}
+		if b.paused || (m.Text == "" && !m.Inline) || strings.IndexFunc(m.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+			if b.edit != nil {
+				return b.interrupt()
+			}
 			b.clearDraft()
 			return "草稿已暂停或含不支持的字符"
 		}
-		if b.preview == "" {
+		if b.draftID == "" {
 			b.origin = t
 		}
+		b.hint = ""
+		b.dropCandidate()
+		b.inlineRequest = m.Inline
 		b.draftID = m.DraftID
 		b.requestID = ""
 		b.preview = m.Text
+		if b.edit != nil {
+			return b.syncInline(t, m.Text)
+		}
 	case "approve":
 		if b.requestID == "" || m.RequestID != b.requestID || m.DraftID != b.draftID || time.Now().After(b.requestUntil) {
 			return "草稿已变化或确认超时，请重新插入"
 		}
 		b.requestID = ""
-		if b.destination != t || t.ID == "" || b.paused || b.preview == "" {
+		if b.destination != t || t.ID == "" || b.paused || b.blocked {
+			b.dropCandidate()
 			return "窗口已变化或暂停，未插入"
+		}
+		if b.edit != nil {
+			if err := b.syncInline(t, b.preview); err != "" {
+				return err
+			}
+			b.clearDraft()
+			return ""
+		}
+		if b.candidate != nil {
+			b.edit, b.candidate = b.candidate, nil
+			if strings.ContainsAny(b.preview, "\n\t") {
+				if !b.edit.sync(t, "") {
+					return b.interrupt()
+				}
+				b.stopInline()
+			} else {
+				return b.syncInline(t, b.preview)
+			}
+		}
+		if b.preview == "" {
+			return "此应用仅支持整段插入，请先口述再按快捷键"
 		}
 		if err := b.save(b.session, b.last, false); err != nil {
 			return "无法保存序号，未插入"
@@ -274,6 +313,13 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
 		reply["desktop"] = true
+		reply["inline"] = b.edit != nil
+		reply["hint"] = b.hint
+		reply["blocked"] = b.blocked
+		reply["shortcut"] = shortcut
+		if b.edit != nil {
+			reply["synced"] = b.draftID
+		}
 		if !b.paused && b.requestID != "" && time.Now().Before(b.requestUntil) {
 			reply["requestId"] = b.requestID
 			reply["draftId"] = b.draftID

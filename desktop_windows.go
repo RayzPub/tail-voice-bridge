@@ -327,6 +327,11 @@ func (d *desktop) menu() {
 }
 func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 	switch msg {
+	case 0x312: // WM_HOTKEY
+		if w == 1 && d.float.hot {
+			d.float.release = time.Now().Add(1200 * time.Millisecond)
+		}
+		return 0
 	case win.WM_COMMAND:
 		if w>>16 == 0 {
 			d.action(w & 0xffff)
@@ -368,8 +373,8 @@ func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 		d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 		return 0
 	case win.WM_DESTROY:
-		if d.float.hwnd != 0 {
-			win.DestroyWindow(d.float.hwnd)
+		if d.float.hot {
+			user.NewProc("UnregisterHotKey").Call(uintptr(hwnd), 1)
 		}
 		win.Shell_NotifyIcon(win.NIM_DELETE, &d.tray)
 		win.PostQuitMessage(0)
@@ -402,7 +407,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	rect := win.RECT{Right: d.px(460), Bottom: d.px(556)}
 	user.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), uintptr(style), 0, 0)
 	width, height := rect.Right-rect.Left, rect.Bottom-rect.Top
-	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.4.0"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
+	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.5.0"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
 	if d.hwnd == 0 {
 		fatal(fmt.Errorf("无法创建桌面窗口"))
 	}
@@ -412,7 +417,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	copy(d.tray.SzTip[:], windows.StringToUTF16(appName+" · 点击管理手机连接"))
 	d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 	win.SetTimer(d.hwnd, 1, 1000, 0)
-	d.initPreview()
+	win.SetTimer(d.hwnd, 2, 80, 0)
 	b.Lock()
 	paired := b.session != ""
 	b.Unlock()
