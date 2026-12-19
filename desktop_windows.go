@@ -26,6 +26,7 @@ const (
 )
 
 type desktop struct {
+	float                                                        winPreview
 	b                                                            *bridge
 	host                                                         int
 	hosts                                                        []string
@@ -244,6 +245,7 @@ func (d *desktop) action(id uintptr) {
 			err = b.save(b.session, b.last, !b.paused)
 			if err == nil {
 				b.paused = !b.paused
+				b.clearDraft()
 				b.storageErr = nil
 			}
 		}
@@ -343,6 +345,10 @@ func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 			return 0
 		}
 	case win.WM_TIMER:
+		if w == 2 {
+			d.tickPreview()
+			return 0
+		}
 		if !d.trayReady {
 			d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 		}
@@ -362,6 +368,9 @@ func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 		d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 		return 0
 	case win.WM_DESTROY:
+		if d.float.hwnd != 0 {
+			win.DestroyWindow(d.float.hwnd)
+		}
 		win.Shell_NotifyIcon(win.NIM_DELETE, &d.tray)
 		win.PostQuitMessage(0)
 		return 0
@@ -393,7 +402,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	rect := win.RECT{Right: d.px(460), Bottom: d.px(556)}
 	user.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), uintptr(style), 0, 0)
 	width, height := rect.Right-rect.Left, rect.Bottom-rect.Top
-	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.2.3"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
+	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.4.0"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
 	if d.hwnd == 0 {
 		fatal(fmt.Errorf("无法创建桌面窗口"))
 	}
@@ -403,6 +412,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	copy(d.tray.SzTip[:], windows.StringToUTF16(appName+" · 点击管理手机连接"))
 	d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 	win.SetTimer(d.hwnd, 1, 1000, 0)
+	d.initPreview()
 	b.Lock()
 	paired := b.session != ""
 	b.Unlock()

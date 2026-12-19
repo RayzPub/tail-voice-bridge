@@ -59,6 +59,9 @@ func token() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToSt
 type bridge struct {
 	sync.Mutex
 	code, session, preview string
+	draftID, requestID     string
+	origin, destination    target
+	requestUntil           time.Time
 	deadline               time.Time
 	last                   int64
 	active                 *websocket.Conn
@@ -78,7 +81,7 @@ func (b *bridge) reset() {
 	b.active = nil
 	b.bound = target{}
 	b.session = ""
-	b.preview = ""
+	b.clearDraft()
 	b.last = 0
 	b.paused = false
 	b.storageErr = nil
@@ -93,6 +96,7 @@ func (b *bridge) reset() {
 }
 
 type message struct {
+	DraftID, RequestID                       string
 	Type, Code, SessionID, Text, Target, Key string
 	Sequence                                 int64
 	PressEnter, Confirm                      bool
@@ -144,9 +148,33 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 	b.last = m.Sequence
 	switch m.Type {
 	case "cancel":
-		b.preview = ""
+		b.clearDraft()
 	case "update":
+		if b.paused || m.Text == "" || strings.IndexFunc(m.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
+			b.clearDraft()
+			return "草稿已暂停或含不支持的字符"
+		}
+		if b.preview == "" {
+			b.origin = t
+		}
+		b.draftID = m.DraftID
+		b.requestID = ""
 		b.preview = m.Text
+	case "approve":
+		if b.requestID == "" || m.RequestID != b.requestID || m.DraftID != b.draftID || time.Now().After(b.requestUntil) {
+			return "草稿已变化或确认超时，请重新插入"
+		}
+		b.requestID = ""
+		if b.destination != t || t.ID == "" || b.paused || b.preview == "" {
+			return "窗口已变化或暂停，未插入"
+		}
+		if err := b.save(b.session, b.last, false); err != nil {
+			return "无法保存序号，未插入"
+		}
+		if err := send(t, message{Type: "commit", Text: b.preview, Target: t.ID, Confirm: true}); err != nil {
+			return err.Error()
+		}
+		b.clearDraft()
 	case "release":
 		b.bound = target{}
 	case "bind":
@@ -184,7 +212,7 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 			return err.Error()
 		}
 		if m.Type == "commit" {
-			b.preview = ""
+			b.clearDraft()
 		}
 	default:
 		return "未知消息"
@@ -205,7 +233,7 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		defer b.Unlock()
 		if b.active == c {
 			b.active = nil
-			b.preview = ""
+			b.clearDraft()
 		}
 	}()
 	for first := true; ; first = false {
@@ -234,14 +262,22 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 				b.active.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4004, "replaced"), time.Now().Add(100*time.Millisecond))
 				b.active.Close()
 			}
+			b.clearDraft()
 			b.active = c
 		} else if b.active != c {
 			b.Unlock()
 			return
+		} else if m.Type != "heartbeat" && m.Type != "cancel" && m.Type != "update" && m.Type != "approve" {
+			result = "请刷新手机页面，在电脑浮窗确认插入"
 		} else {
 			result = b.handle(m, foreground(), inject)
 		}
 		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
+		reply["desktop"] = true
+		if !b.paused && b.requestID != "" && time.Now().Before(b.requestUntil) {
+			reply["requestId"] = b.requestID
+			reply["draftId"] = b.draftID
+		}
 		b.Unlock()
 		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if c.WriteJSON(reply) != nil {

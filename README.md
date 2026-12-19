@@ -2,13 +2,9 @@
 
 **用手机输入法说话，把文字送到 Windows 或 Mac 的光标处。** 支持局域网直连和 Tailscale，适合在终端、编辑器、Claude Code 或 Codex 里输入长段中英文需求。
 
-Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Review text on your phone, then send it to the focused window over HTTPS and WebSocket.
+Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Review the live draft on your computer and insert it with a click or shortcut.
 
-<p align="center">
-  <img src="mic-preview.png" width="32%" alt="手机首页，麦克风和独立 Enter 键">
-  <img src="editor-preview.png" width="32%" alt="手机编辑页，确认文字后输入到电脑">
-  <img src="confirm-preview.png" width="32%" alt="多行文本确认面板，显示目标程序和文本预览">
-</p>
+**0.4 版：手机负责口述和修改，电脑负责预览和插入。** 更新电脑客户端后，请先保留重要草稿，再重新打开手机网页。编辑中的文字会实时传到已配对的电脑并显示在置顶浮窗里，屏幕共享时请注意隐私。
 
 电脑无需麦克风。语音识别、纠错和润色由微信输入法等手机输入法完成，效果取决于输入法及其设置。网页无需录音权限，传输内容包括文本、控制事件和当前应用信息。手机输入法自身的云端处理受其隐私政策约束。
 
@@ -17,7 +13,7 @@ Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL a
 1. 解压通用版 ZIP，将 `TailVoiceBridge.app` 拖到「应用程序」后打开。当前为开发测试版，没有 Apple Developer ID 签名或公证。若系统阻止打开，请核对来源或在自己的 Mac 上从源码构建。
 2. 点击「辅助功能授权」，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 TailVoiceBridge。系统询问本地网络访问时，按需要允许。程序使用前台窗口元数据检查焦点，不请求麦克风或录屏权限。
 3. 在手机上扫描 Mac 窗口的二维码。用 Tailscale 时需要在 **Mac 本机** 配置下文的 Serve 路由，使用 Mac 自己的设备域名和配对码。每台电脑有独立的地址和授权。
-4. 点进 Mac 文本编辑器，核对手机顶部的应用名，确认后发送。Mac 版会覆盖剪贴板并发送 `⌘V`。轻点独立 Enter 键立即发送回车，保留手机草稿。输入期间请勿切换窗口、按住修饰键或复制其他文字。
+4. 点进 Mac 文本编辑器，核对浮窗里的应用名，点「插入」或按 `Control + Option + V` 并松开。Mac 版会覆盖剪贴板并发送 `⌘V`。输入期间请勿切换窗口、按住修饰键或复制其他文字。
 5. 菜单栏的波形图标可打开窗口、暂停输入或退出。可以单独勾选关闭窗口后继续运行和登录自启。授权及本地证书存于 `~/Library/Application Support/TailVoiceBridge/`，加密密钥存于登录钥匙串。重新签名的测试版可能需要重新确认钥匙串或辅助功能权限。
 
 ### 构建 Mac 通用版
@@ -80,12 +76,13 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 
 1. 在电脑上打开记事本，点击空白编辑区，核对手机顶部的应用名。
 2. 点击手机页面的麦克风图标唤起键盘，再点击输入法自带的语音按钮。浏览器无法直接启动微信输入法的录音。
-3. 等待润色完成，点「输入到电脑」。未提交时点「收起」可保留当前页面中的草稿，刷新页面会丢失草稿。
-4. 使用 WSL 时，先点进 Windows Terminal 的目标会话。轻点独立 Enter 键立即发送回车，可能执行终端中已有的命令。手机草稿会保留，不会一起发送。
+3. 等待输入法完成润色，在电脑屏幕底部检查草稿和目标程序，点「插入」或按 `Ctrl + Alt + V` 并松开。快捷键只在预览期间注册，若被占用，请用浮窗按钮。多行文字、制表符或目标窗口变化需要再次确认。
+4. 插入后手机清空对应草稿，保持编辑状态。需要执行时，请先核对电脑内容，再按实体键盘 Enter。使用 WSL 时请先点进正确的终端会话。
+5. 手机上点「收起」会隐藏预览，草稿保留在当前页面中，刷新页面会丢失草稿。网络恢复时会重新同步正在编辑的草稿，插入需要重新确认。
 
 ## 安全与限制
 
-- 配对设备可以向前台应用发送文字和按键。只授权个人设备，勿分享二维码或配对码。电脑使用当前用户的 Windows DPAPI 加密保存授权、已处理序号、暂停状态及自动生成的局域网证书私钥，文件位于 `%LOCALAPPDATA%\TailVoiceBridge`。不会持久化输入正文。DPAPI 不能防止同一 Windows 用户下的恶意程序读取凭据。
+- 配对设备可以向电脑同步草稿。只授权个人设备，勿分享二维码或配对码。电脑使用当前用户的 Windows DPAPI 加密保存授权、已处理序号、暂停状态及自动生成的局域网证书私钥，文件位于 `%LOCALAPPDATA%\TailVoiceBridge`。不会持久化输入正文。DPAPI 不能防止同一 Windows 用户下的恶意程序读取凭据。
 - 手机凭证存于浏览器 `localStorage`，清除数据或使用无痕窗口会影响重连。PWA 缓存静态资源，输入需要网络。连接中断时不会自动重发；结果未知时先检查电脑。
 - 焦点检查依据顶层窗口句柄和进程 ID，无法区分同一窗口内的标签页、分屏和输入框。输入时请勿切换焦点。Windows 权限隔离可能阻止向管理员窗口输入。
 - 短文本使用 Win32 Unicode 输入。Windows Terminal 使用 `Ctrl+Shift+V`；传统控制台、超过 384 个 UTF-8 字节或含换行、制表符的内容使用剪贴板粘贴。**粘贴会覆盖系统剪贴板，内容可能进入剪贴板历史或云同步。**

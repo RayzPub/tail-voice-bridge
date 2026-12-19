@@ -1,4 +1,4 @@
-const version = "tailvoicebridge-0.2.3";
+const version = "tailvoicebridge-0.4.0";
 const files = ["/", "/app.js", "/style.css", "/logo.svg", "/manifest.webmanifest",
   "/icon-180.png", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", event => {

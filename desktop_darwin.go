@@ -18,6 +18,7 @@ type rect struct {
 func frame(x, y, w, h float64) rect { return rect{X: x, Y: y, W: w, H: h} }
 
 type macDesktop struct {
+	float                                                                         macPreview
 	b                                                                             *bridge
 	hosts                                                                         []string
 	host, port                                                                    int
@@ -64,6 +65,13 @@ func (d *macDesktop) show() {
 }
 func (d *macDesktop) action(name string) {
 	switch name {
+	case "draftTick":
+		d.tickPreview()
+		return
+	case "insertDraft":
+		d.float.insert(d.b)
+		d.paintPreview()
+		return
 	case "show":
 		d.show()
 	case "quit":
@@ -90,6 +98,7 @@ func (d *macDesktop) action(name string) {
 			err = d.b.save(d.b.session, d.b.last, !d.b.paused)
 			if err == nil {
 				d.b.paused = !d.b.paused
+				d.b.clearDraft()
 				d.b.storageErr = nil
 			}
 		}
@@ -118,7 +127,7 @@ func (d *macDesktop) action(name string) {
 }
 func (d *macDesktop) register() {
 	var methods []objc.MethodDef
-	for _, name := range []string{"tick", "show", "quit", "next", "login", "pause", "reset", "access", "background"} {
+	for _, name := range []string{"tick", "show", "quit", "next", "login", "pause", "reset", "access", "background", "draftTick", "insertDraft"} {
 		methods = append(methods, objc.MethodDef{Cmd: objc.RegisterName(name + ":"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { d.action(name) }})
 	}
 	methods = append(methods, objc.MethodDef{Cmd: objc.RegisterName("applicationShouldHandleReopen:hasVisibleWindows:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ bool) bool { d.show(); return true }})
@@ -271,6 +280,7 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 	d.register()
 	d.menu()
 	d.controls()
+	d.initPreview()
 	d.refresh()
 	msg(cls("NSTimer"), "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", float64(1), d.delegate, objc.RegisterName("tick:"), objc.ID(0), true)
 	b.Lock()

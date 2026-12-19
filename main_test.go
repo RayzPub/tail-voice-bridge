@@ -196,6 +196,9 @@ func TestSocket(t *testing.T) {
 	if exchange(pair) != "" || exchange(update) != "" {
 		t.Fatal("update")
 	}
+	if exchange(message{Type: "key", Key: "Enter", Confirm: true, SessionID: session, Sequence: 20}) == "" {
+		t.Fatal("remote Enter must be disabled")
+	}
 	b.Lock()
 	got := b.preview
 	b.Unlock()
