@@ -122,14 +122,14 @@ func (b *bridge) syncInline(t target, text string) string {
 	if b.edit == nil || !b.edit.sync(t, text) {
 		return b.interrupt()
 	}
-	b.hint = shortcut + " 结束同步 · 已直接写入"
+	b.hint = "实时同步 · 收起即结束"
 	return ""
 }
 
 func (b *bridge) shortcutStatus(s snapshot, hint string) {
 	b.Lock()
 	defer b.Unlock()
-	if s.id == b.draftID && !b.blocked && b.edit == nil {
+	if s.id == b.draftID && !b.blocked && b.edit == nil && (b.auto == nil || hint != "") {
 		b.hint = hint
 	}
 }

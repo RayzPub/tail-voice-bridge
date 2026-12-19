@@ -8,6 +8,16 @@ import (
 
 const shortcut = "Control + Option + V"
 
+func watchFocus(t target) *automatic {
+	defer pool()()
+	el := focusedAX()
+	if el == 0 {
+		return nil
+	}
+	f := &macField{el, t}
+	return &automatic{window: t, focused: func() bool { defer pool()(); return f.safe() }, release: f.close}
+}
+
 type macPreview struct {
 	previewUI
 	appTarget, hot uintptr

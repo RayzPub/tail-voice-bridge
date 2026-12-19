@@ -58,6 +58,7 @@ func token() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToSt
 
 type bridge struct {
 	sync.Mutex
+	auto                   *automatic
 	code, session, preview string
 	draftID, requestID     string
 	edit                   *inlineEdit
@@ -100,6 +101,7 @@ func (b *bridge) reset() {
 }
 
 type message struct {
+	Auto                                     bool
 	Inline                                   bool
 	DraftID, RequestID                       string
 	Type, Code, SessionID, Text, Target, Key string
@@ -145,6 +147,7 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		return "会话失效"
 	}
 	if m.Type == "heartbeat" {
+		b.pollAutomatic(t, m, time.Now())
 		return ""
 	}
 	if m.Sequence <= b.last {
@@ -165,6 +168,11 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 			b.clearDraft()
 			return "草稿已暂停或含不支持的字符"
 		}
+		if m.Auto {
+			if err := b.beginAutomatic(t, m); err != "" {
+				return err
+			}
+		}
 		if b.draftID == "" {
 			b.origin = t
 		}
@@ -177,12 +185,14 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		if b.edit != nil {
 			return b.syncInline(t, m.Text)
 		}
+		b.scheduleAutomatic(t, time.Now())
 	case "approve":
 		if b.requestID == "" || m.RequestID != b.requestID || m.DraftID != b.draftID || time.Now().After(b.requestUntil) {
 			return "草稿已变化或确认超时，请重新插入"
 		}
 		b.requestID = ""
 		if b.destination != t || t.ID == "" || b.paused || b.blocked {
+			b.disarm()
 			b.dropCandidate()
 			return "窗口已变化或暂停，未插入"
 		}
@@ -207,13 +217,22 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		if b.preview == "" {
 			return "此应用仅支持整段插入，请先口述再按快捷键"
 		}
+		if b.auto != nil && (t != b.auto.window || !b.auto.focused()) {
+			b.disarm()
+			return "焦点已变化，未插入"
+		}
 		if err := b.save(b.session, b.last, false); err != nil {
 			return "无法保存序号，未插入"
 		}
 		if err := send(t, message{Type: "commit", Text: b.preview, Target: t.ID, Confirm: true}); err != nil {
 			return err.Error()
 		}
-		b.clearDraft()
+		if b.auto != nil {
+			b.preview, b.draftID = "", ""
+			b.hint = autoHint
+		} else {
+			b.clearDraft()
+		}
 	case "release":
 		b.bound = target{}
 	case "bind":
@@ -307,12 +326,14 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 			b.Unlock()
 			return
 		} else if m.Type != "heartbeat" && m.Type != "cancel" && m.Type != "update" && m.Type != "approve" {
-			result = "请刷新手机页面，在电脑浮窗确认插入"
+			result = "请刷新手机页面"
 		} else {
 			result = b.handle(m, foreground(), inject)
 		}
 		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
 		reply["desktop"] = true
+		reply["automatic"] = true
+		reply["timed"] = b.auto != nil
 		reply["inline"] = b.edit != nil
 		reply["hint"] = b.hint
 		reply["blocked"] = b.blocked

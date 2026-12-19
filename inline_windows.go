@@ -10,6 +10,14 @@ import (
 
 const shortcut = "Ctrl + Alt + V"
 
+func watchFocus(t target) *automatic {
+	h := focusedControl()
+	if h == 0 || foreground() != t {
+		return nil
+	}
+	return &automatic{window: t, focused: func() bool { return focusedControl() == h }}
+}
+
 type winPreview struct {
 	previewUI
 	hot     bool

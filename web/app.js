@@ -56,6 +56,7 @@ function keyboard() {
   let pending, current = {}, notice = "", lastAck = 0;
   let revision = "", timer, desktop = false;
   let hint = "", live = false, blocked = false, synced = "";
+  let automatic = false, timed = false;
   const shortcut = () => current?.shortcut || "Ctrl + Alt + V";
   function setEditing(value) {
     if (editing === value) return;
@@ -71,7 +72,7 @@ function keyboard() {
     $("collapse").toggleAttribute("inert", !editing);
     trigger.toggleAttribute("inert", editing);
     trigger.setAttribute("aria-expanded", String(editing));
-    syncDraft();
+    syncDraft(editing && !draft.value);
     render();
     // Stay inside the trusted click handler for iOS keyboard activation.
     if (editing) draft.focus({preventScroll:true});
@@ -102,7 +103,7 @@ function keyboard() {
     $("resume").hidden = !draft.value;
     $("prompt").textContent = draft.value ? "轻触继续编辑" : "轻触打开键盘";
     $("note").textContent = blocked ? "已停止同步，请核对电脑并清空手机草稿" : notice || (online && !desktop ? "请更新电脑客户端" :
-      online && !paused && editing ? hint || `在电脑按 ${shortcut()} 开始同步或插入` : "");
+      online && !paused && editing ? hint || (automatic && !draft.value ? "请先点进电脑输入框" : `自动输入未开启 · 按 ${shortcut()} 手动插入`) : "");
   }
   function transmit(type, extra = {}) {
     if (!online || ws.readyState !== WebSocket.OPEN) return;
@@ -112,7 +113,7 @@ function keyboard() {
     ws.send(JSON.stringify(packet));
     if (type !== "heartbeat") render();
   }
-  function syncDraft() {
+  function syncDraft(start = false) {
     clearTimeout(timer);
     const previous = revision;
     revision = "";
@@ -126,6 +127,10 @@ function keyboard() {
       return;
     }
     revision = newId();
+    if (start && automatic && !draft.value && !pending) {
+      transmit("update", {text:"", draftId:revision, inline:true, auto:true, target:current.ID});
+      return;
+    }
     if (!composing) timer = setTimeout(() => transmit("update", {text:draft.value, draftId:revision, inline:true}), 60);
   }
   draft.oninput = () => {
@@ -140,7 +145,7 @@ function keyboard() {
   };
   draft.oncompositionstart = () => { composing = true; clearTimeout(timer); };
   draft.oncompositionend = () => { composing = false; draft.oninput(); };
-  document.addEventListener("visibilitychange", syncDraft);
+  document.addEventListener("visibilitychange", () => syncDraft());
   function connect() {
     if (!sessionId) {
       statusText("未配对", false);
@@ -160,10 +165,12 @@ function keyboard() {
       const resync = !online || paused !== a.paused;
       const changed = resync || current.ID !== a.current.ID || hint !== a.hint || live !== !!a.inline;
       desktop = !!a.desktop;
+      automatic = !!a.automatic;
+      timed = !!a.timed;
       hint = a.hint || "";
       live = !!a.inline;
       if (a.blocked && draft.value) blocked = true;
-      if (a.blocked && !draft.value && revision) {
+      if (a.blocked && !draft.value && revision && !blocked) {
         revision = "";
         transmit("cancel");
         syncDraft();
@@ -188,7 +195,11 @@ function keyboard() {
           revision = "";
           syncDraft();
         }
-        notice = a.error || (live ? "" : "已完成");
+        if (!a.error && !live && draft.value && pending.draftId !== revision) {
+          blocked = true;
+          syncDraft();
+        }
+        notice = a.error || (blocked || live ? "" : "已插入 · 未发送回车");
         pending = null;
       } else if (a.error) notice = a.error;
       if (a.requestId && a.draftId === revision && !pending && !paused &&
@@ -199,7 +210,7 @@ function keyboard() {
     };
     ws.onclose = event => {
       online = false;
-      if (live && draft.value) {
+      if ((live || pending) && draft.value) {
         blocked = true;
         notice = "连接中断，请核对电脑内容并清空草稿";
       }
@@ -231,7 +242,7 @@ function keyboard() {
     if (ws?.readyState === WebSocket.OPEN && Date.now() - lastAck > 6000) ws.close();
     else if (online && Date.now() - lastPing >= (revision ? 100 : 800)) {
       lastPing = Date.now();
-      transmit("heartbeat");
+      transmit("heartbeat", {draftId:timed && editing && !document.hidden && !blocked && !composing && !pending ? revision : ""});
     }
   }, 100);
   render();

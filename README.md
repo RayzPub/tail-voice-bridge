@@ -2,7 +2,7 @@
 
 **用手机输入法说话，把文字送到 Windows 或 Mac 的光标处。** 支持局域网直连和 Tailscale，适合在终端、编辑器、Claude Code 或 Codex 里输入长段中英文需求。
 
-Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Sync directly into supported text fields or insert a finished draft with a shortcut.
+Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Sync directly into supported text fields or insert a single line after two seconds without edits.
 
 **0.5 版：原生输入框差量同步。** 更新电脑客户端后，请先保留重要草稿，再重新打开手机网页。编辑中的文字实时传到已配对的电脑。同步会直接修改目标应用正文，可能触发自动保存，没有 IME 未提交下划线或自动回滚。请勿用于密码、密钥等敏感信息。
 
@@ -13,7 +13,7 @@ Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL a
 1. 解压通用版 ZIP，将 `TailVoiceBridge.app` 拖到「应用程序」后打开。当前为开发测试版，没有 Apple Developer ID 签名或公证。若系统阻止打开，请核对来源或在自己的 Mac 上从源码构建。
 2. 点击「辅助功能授权」，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 TailVoiceBridge。系统询问本地网络访问时，按需要允许。程序使用前台窗口元数据检查焦点，不请求麦克风或录屏权限。
 3. 在手机上扫描 Mac 窗口的二维码。用 Tailscale 时需要在 **Mac 本机** 配置下文的 Serve 路由，使用 Mac 自己的设备域名和配对码。每台电脑有独立的地址和授权。
-4. 点进 Mac 文本编辑器，在手机打开编辑区，按 `Control + Option + V` 并松开。支持读写选区的辅助功能文本控件可以实时同步。整段粘贴会覆盖剪贴板并发送 `⌘V`。
+4. 点进 Mac 文本编辑器，在手机打开空白编辑区即可。支持读写选区的辅助功能文本控件可以实时同步。手动确认快捷键为 `Control + Option + V`。整段粘贴会覆盖剪贴板并发送 `⌘V`。
 5. 菜单栏的波形图标可打开窗口、暂停输入或退出。可以单独勾选关闭窗口后继续运行和登录自启。授权及本地证书存于 `~/Library/Application Support/TailVoiceBridge/`，加密密钥存于登录钥匙串。重新签名的测试版可能需要重新确认钥匙串或辅助功能权限。
 
 ### 构建 Mac 通用版
@@ -76,9 +76,9 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 
 1. 在电脑上打开记事本，点击空白编辑区，核对手机顶部的应用名。
 2. 点击手机页面的麦克风图标唤起键盘，再点击输入法自带的语音按钮。浏览器无法直接启动微信输入法的录音。
-3. 点击电脑输入框，确保没有选中文字。按 `Ctrl + Alt + V` 并松开。Windows 标准 Edit 和部分 RichEdit 控件可开启实时同步，手机会提示已直接写入。快捷键仅在手机编辑期间注册。
-4. 同步期间手机修改或清空草稿会改写电脑上本次同步的片段。完成后再按同一快捷键结束，或收起手机编辑区。已写入的内容保留。移动光标、手动修改、切换控件或遇到换行等情况可能中断同步；请先核对电脑内容，再清空手机草稿。
-5. Windows Terminal、WSL、浏览器等不提供受支持原生编辑接口的应用，先在手机完成口述，再按快捷键整段插入。含换行、制表符或切换过窗口时按手机提示再次确认。执行命令请自行按电脑 Enter。刷新网页会丢失手机草稿。
+3. 打开空白编辑区后会自动绑定当前目标。Windows 标准 Edit 和部分 RichEdit 控件实时同步，手机修改或清空草稿会改写本次同步的片段。收起结束同步，已写入的文字保留。
+4. 终端、浏览器等兼容模式下，手机单行文字连续 2 秒没有变化会自动插入，成功后清空草稿。计时依据文字变化，无法判断说话是否结束。长停顿或输入法延迟润色可能导致分段或重复。程序不会自动按 Enter。请在口述前取消选区，保持目标输入框不变。
+5. 切换窗口、断线、收起或退出前台会停止自动输入。重新打开已有草稿不会自动提交。需要手动确认时按 `Ctrl + Alt + V`；含换行或制表符时按提示再次确认。快捷键仅在编辑期间注册。刷新网页会丢失手机草稿。
 
 ## 安全与限制
 

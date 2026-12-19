@@ -6,6 +6,7 @@ import (
 )
 
 func (b *bridge) clearDraft() {
+	b.disarm()
 	b.dropCandidate()
 	b.stopInline()
 	b.blocked, b.inlineRequest, b.hint = false, false, ""
@@ -33,8 +34,7 @@ func (b *bridge) snapshot() snapshot {
 	return snapshot{b.draftID, b.preview, b.origin, b.requestID != "" && time.Now().Before(b.requestUntil), b.edit != nil}
 }
 
-// Only the desktop UI can mint an insertion request. The phone must still
-// have the displayed revision, and the same window must remain in front.
+// Manual confirmation shares the same revision check as timed insertion.
 func (b *bridge) request(s snapshot, t target) {
 	b.Lock()
 	defer b.Unlock()
@@ -42,6 +42,7 @@ func (b *bridge) request(s snapshot, t target) {
 		return
 	}
 	b.dropCandidate()
+	b.disarm()
 	if b.inlineRequest && b.edit == nil {
 		f, known := openField(t)
 		if known {
