@@ -101,6 +101,7 @@ func (b *bridge) reset() {
 }
 
 type message struct {
+	Stream                                   bool
 	Auto                                     bool
 	Inline                                   bool
 	DraftID, RequestID                       string
@@ -162,7 +163,7 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 			return conflict
 		}
 		if b.paused || (m.Text == "" && !m.Inline) || strings.IndexFunc(m.Text, func(r rune) bool { return r < 32 && r != '\n' && r != '\t' || r == 127 }) >= 0 {
-			if b.edit != nil {
+			if b.edit != nil || b.streaming() {
 				return b.interrupt()
 			}
 			b.clearDraft()
@@ -184,6 +185,9 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 		b.preview = m.Text
 		if b.edit != nil {
 			return b.syncInline(t, m.Text)
+		}
+		if b.streaming() {
+			return b.appendStream(t, send)
 		}
 		b.scheduleAutomatic(t, time.Now())
 	case "approve":
@@ -333,12 +337,14 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
 		reply["desktop"] = true
 		reply["automatic"] = true
-		reply["timed"] = b.auto != nil
-		reply["inline"] = b.edit != nil
+		reply["streaming"] = true
+		reply["timed"] = b.auto != nil && !b.streaming()
+		reply["inline"] = b.edit != nil || b.streaming()
+		reply["editable"] = b.edit != nil
 		reply["hint"] = b.hint
 		reply["blocked"] = b.blocked
 		reply["shortcut"] = shortcut
-		if b.edit != nil {
+		if b.edit != nil || b.streaming() {
 			reply["synced"] = b.draftID
 		}
 		if !b.paused && b.requestID != "" && time.Now().Before(b.requestUntil) {

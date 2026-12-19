@@ -12,6 +12,8 @@ type automatic struct {
 	focused func() bool
 	release func()
 	due     time.Time
+	stream  bool
+	written string
 }
 
 func (b *bridge) disarm() {
@@ -42,8 +44,42 @@ func (b *bridge) beginAutomatic(t target, m message) string {
 		if b.auto == nil {
 			return "无法确认输入焦点，请手动插入"
 		}
+		b.auto.stream = m.Stream
 	}
 	return ""
+}
+
+const streamHint = "实时输入 · 只追加新文字，收起即结束"
+
+// When the application exposes no readable editing range, the only safe
+// delta is a suffix. Never guess a deletion count or replay the full draft.
+func (b *bridge) appendStream(t target, send func(target, message) error) string {
+	a := b.auto
+	if a.window != t || !a.focused() || !strings.HasPrefix(b.preview, a.written) {
+		return b.interrupt()
+	}
+	delta := b.preview[len(a.written):]
+	if strings.ContainsAny(delta, "\r\n\t\u0085\u2028\u2029") {
+		if a.written != "" {
+			return b.interrupt()
+		}
+		b.disarm()
+		b.hint = "含换行或制表符，请在电脑按两次 " + shortcut + " 确认"
+		return ""
+	}
+	if delta != "" {
+		if err := send(t, message{Type: "stream", Target: t.ID, Text: delta}); err != nil {
+			b.interrupt()
+			return err.Error()
+		}
+		a.written = b.preview
+	}
+	b.hint = streamHint
+	return ""
+}
+
+func (b *bridge) streaming() bool {
+	return b.auto != nil && b.auto.stream
 }
 
 const autoHint = "文字稳定 2 秒后自动插入 · 不发送回车"
@@ -75,6 +111,10 @@ func (b *bridge) pollAutomatic(t target, m message, now time.Time) {
 		return
 	}
 	if t != a.window || b.paused || b.blocked || !a.focused() {
+		if a.stream && a.written != "" {
+			b.interrupt()
+			return
+		}
 		b.disarm()
 		b.requestID = ""
 		b.hint = "焦点已变化，自动插入已停止"

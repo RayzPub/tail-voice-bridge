@@ -57,6 +57,8 @@ function keyboard() {
   let revision = "", timer, desktop = false;
   let hint = "", live = false, blocked = false, synced = "";
   let automatic = false, timed = false;
+  let streaming = false, editable = false, lastSent = null;
+  let starting = 0;
   const shortcut = () => current?.shortcut || "Ctrl + Alt + V";
   function setEditing(value) {
     if (editing === value) return;
@@ -72,10 +74,10 @@ function keyboard() {
     $("collapse").toggleAttribute("inert", !editing);
     trigger.toggleAttribute("inert", editing);
     trigger.setAttribute("aria-expanded", String(editing));
-    syncDraft(editing && !draft.value);
-    render();
     // Stay inside the trusted click handler for iOS keyboard activation.
     if (editing) draft.focus({preventScroll:true});
+    syncDraft(editing && !draft.value);
+    render();
   }
   function collapse() { setEditing(false); }
   trigger.onclick = () => setEditing(true);
@@ -115,25 +117,41 @@ function keyboard() {
   }
   function syncDraft(start = false) {
     clearTimeout(timer);
-    const previous = revision;
-    revision = "";
-    if (!online || !desktop || paused) return;
+    if (!online || !desktop || paused) {
+      lastSent = null;
+      revision = "";
+      return;
+    }
     if (!editing || document.hidden || blocked) {
-      if (previous) transmit("cancel");
+      composing = false;
+      if (revision) transmit("cancel");
+      revision = "";
+      lastSent = null;
       if (live && !blocked && synced === draft.value) draft.value = "";
       live = false;
+      editable = false;
       hint = "";
       render();
       return;
     }
-    revision = newId();
     if (start && automatic && !draft.value && !pending) {
-      transmit("update", {text:"", draftId:revision, inline:true, auto:true, target:current.ID});
+      editable = false;
+      starting = last + 1;
+      revision = newId();
+      lastSent = "";
+      transmit("update", {text:"", draftId:revision, inline:true, auto:true, stream:streaming, target:current.ID});
       return;
     }
-    if (!composing) timer = setTimeout(() => transmit("update", {text:draft.value, draftId:revision, inline:true}), 60);
+    // A composition can be rewritten before it commits. Only a verified
+    // editable range may receive these provisional characters.
+    if (composing && !editable) return;
+    if (lastSent === draft.value) return;
+    revision = newId();
+    lastSent = draft.value;
+    transmit("update", {text:lastSent, draftId:revision, inline:true});
   }
-  draft.oninput = () => {
+  draft.oninput = event => {
+    if (event?.isComposing) composing = true;
     if (blocked && !draft.value) {
       blocked = false;
       transmit("cancel");
@@ -144,7 +162,11 @@ function keyboard() {
     render();
   };
   draft.oncompositionstart = () => { composing = true; clearTimeout(timer); };
-  draft.oncompositionend = () => { composing = false; draft.oninput(); };
+  draft.oncompositionend = () => {
+    composing = false;
+    // Some keyboards deliver the final input event after compositionend.
+    timer = setTimeout(() => draft.oninput(), 0);
+  };
   document.addEventListener("visibilitychange", () => syncDraft());
   function connect() {
     if (!sessionId) {
@@ -166,6 +188,9 @@ function keyboard() {
       const changed = resync || current.ID !== a.current.ID || hint !== a.hint || live !== !!a.inline;
       desktop = !!a.desktop;
       automatic = !!a.automatic;
+      streaming = !!a.streaming;
+      if (a.sequence === starting) starting = 0;
+      editable = !starting && !!a.editable;
       timed = !!a.timed;
       hint = a.hint || "";
       live = !!a.inline;
@@ -175,7 +200,7 @@ function keyboard() {
         transmit("cancel");
         syncDraft();
       }
-      if (live && a.synced === revision && !composing) synced = draft.value;
+      if (live && a.synced === revision) synced = lastSent;
       if (a.paused && synced && synced === draft.value) draft.value = "";
       if (!live) synced = "";
       paused = a.paused;
@@ -189,10 +214,12 @@ function keyboard() {
         $("pairForm").hidden = true;
       }
       if (resync) syncDraft();
+      if (editable && composing && lastSent !== draft.value) syncDraft();
       if (pending && pending.sequence === a.sequence) {
         if (!a.error && !live && pending.draftId === revision && !composing) {
           draft.value = "";
           revision = "";
+          lastSent = null;
           syncDraft();
         }
         if (!a.error && !live && draft.value && pending.draftId !== revision) {
@@ -209,6 +236,8 @@ function keyboard() {
       if (changed || a.sequence || a.error) render();
     };
     ws.onclose = event => {
+      starting = 0;
+      editable = false;
       online = false;
       if ((live || pending) && draft.value) {
         blocked = true;
@@ -240,7 +269,7 @@ function keyboard() {
   let lastPing = 0;
   setInterval(() => {
     if (ws?.readyState === WebSocket.OPEN && Date.now() - lastAck > 6000) ws.close();
-    else if (online && Date.now() - lastPing >= (revision ? 100 : 800)) {
+    else if (online && Date.now() - lastPing >= (revision ? 100 : document.hidden ? 800 : 250)) {
       lastPing = Date.now();
       transmit("heartbeat", {draftId:timed && editing && !document.hidden && !blocked && !composing && !pending ? revision : ""});
     }

@@ -28,7 +28,7 @@ func (b *bridge) snapshot() snapshot {
 		b.dropCandidate()
 		b.requestID = ""
 	}
-	if b.paused || b.active == nil || b.draftID == "" || b.blocked {
+	if b.paused || b.active == nil || b.draftID == "" || b.blocked || b.streaming() {
 		return snapshot{}
 	}
 	return snapshot{b.draftID, b.preview, b.origin, b.requestID != "" && time.Now().Before(b.requestUntil), b.edit != nil}
@@ -38,7 +38,7 @@ func (b *bridge) snapshot() snapshot {
 func (b *bridge) request(s snapshot, t target) {
 	b.Lock()
 	defer b.Unlock()
-	if b.active == nil || b.paused || t.ID == "" || s.id == "" || s.id != b.draftID || s.text != b.preview || b.requestID != "" && time.Now().Before(b.requestUntil) {
+	if b.active == nil || b.paused || b.blocked || b.streaming() || t.ID == "" || s.id == "" || s.id != b.draftID || s.text != b.preview || b.requestID != "" && time.Now().Before(b.requestUntil) {
 		return
 	}
 	b.dropCandidate()

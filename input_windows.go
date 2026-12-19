@@ -79,6 +79,10 @@ func dispatch(t target, events []input) error {
 	return nil
 }
 func inject(t target, m message) error {
+	// Avoid racing the clipboard on closely spaced dictation fragments.
+	if m.Type == "stream" {
+		return dispatch(t, unicodeInput(m.Text))
+	}
 	if m.Type == "key" {
 		if m.Key == "Ctrl+C" {
 			return dispatch(t, chord(17, 67))

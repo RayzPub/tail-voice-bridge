@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -17,6 +18,7 @@ var (
 	listWindows          func(uint32, uint32) objc.ID
 	releaseCF            func(objc.ID)
 	createKey            func(uintptr, uint16, bool) objc.ID
+	setUnicode           func(objc.ID, uintptr, *uint16)
 	setFlags             func(objc.ID, uint64)
 	postKey              func(uint32, objc.ID)
 	keyFlags             func(int32) uint64
@@ -31,13 +33,14 @@ func init() {
 		}
 	}
 	for name, fn := range map[string]any{
-		"AXIsProcessTrusted":         &accessibilityTrusted,
-		"CGWindowListCopyWindowInfo": &listWindows,
-		"CFRelease":                  &releaseCF,
-		"CGEventCreateKeyboardEvent": &createKey,
-		"CGEventSetFlags":            &setFlags,
-		"CGEventPost":                &postKey,
-		"CGEventSourceFlagsState":    &keyFlags,
+		"AXIsProcessTrusted":              &accessibilityTrusted,
+		"CGWindowListCopyWindowInfo":      &listWindows,
+		"CFRelease":                       &releaseCF,
+		"CGEventCreateKeyboardEvent":      &createKey,
+		"CGEventKeyboardSetUnicodeString": &setUnicode,
+		"CGEventSetFlags":                 &setFlags,
+		"CGEventPost":                     &postKey,
+		"CGEventSourceFlagsState":         &keyFlags,
 	} {
 		purego.RegisterLibFunc(fn, purego.RTLD_DEFAULT, name)
 	}
@@ -122,6 +125,21 @@ func macKey(t target, key uint16, flags uint64) error {
 
 func inject(t target, m message) error {
 	defer pool()()
+	if m.Type == "stream" {
+		// Keep each event short and never split a surrogate pair.
+		units := utf16.Encode([]rune(m.Text))
+		for len(units) > 0 {
+			n := min(20, len(units))
+			if n < len(units) && units[n]&0xfc00 == 0xdc00 {
+				n--
+			}
+			if err := postUnicode(t, units[:n]); err != nil {
+				return err
+			}
+			units = units[n:]
+		}
+		return nil
+	}
 	if m.Type == "key" {
 		var flags uint64
 		if m.Key == "Ctrl+C" {
@@ -144,5 +162,28 @@ func inject(t target, m message) error {
 		time.Sleep(120 * time.Millisecond)
 		return macKey(t, 36, 0)
 	}
+	return nil
+}
+
+func postUnicode(t target, data []uint16) error {
+	down, up := createKey(0, 0, true), createKey(0, 0, false)
+	if down != 0 {
+		defer releaseCF(down)
+	}
+	if up != 0 {
+		defer releaseCF(up)
+	}
+	if down == 0 || up == 0 {
+		return errors.New("无法创建文字事件")
+	}
+	for _, ev := range []objc.ID{down, up} {
+		setFlags(ev, 0)
+		setUnicode(ev, uintptr(len(data)), &data[0])
+	}
+	if err := checkMacTarget(t); err != nil {
+		return err
+	}
+	postKey(0, down)
+	postKey(0, up)
 	return nil
 }

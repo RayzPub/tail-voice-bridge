@@ -111,6 +111,7 @@ func (b *bridge) dropCandidate() {
 const conflict = "同步已停止，请核对电脑内容并清空手机草稿后重试"
 
 func (b *bridge) interrupt() string {
+	b.disarm()
 	b.stopInline()
 	b.blocked = true
 	b.hint = conflict
