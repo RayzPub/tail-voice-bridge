@@ -7,8 +7,17 @@
 /dist/
 /bin/
 /PWA-preview.png
+*.app/
+*.zip
+*.dmg
 
 # Local configuration, credentials and certificates
+service.json
+service.json.*
+*.dat
+state-*.tmp
+id_ed25519
+id_rsa
 .env
 .env.*
 *.local.*

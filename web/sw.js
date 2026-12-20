@@ -1,5 +1,5 @@
-const version = "tailvoicebridge-0.6.1";
-const files = ["/", "/app.js", "/style.css", "/logo.svg", "/manifest.webmanifest",
+const version = "tailvoicebridge-0.7.0";
+const files = ["/", "/app.js", "/audio-worklet.js", "/style.css", "/logo.svg", "/manifest.webmanifest",
   "/icon-180.png", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(version).then(cache => cache.addAll(files)));

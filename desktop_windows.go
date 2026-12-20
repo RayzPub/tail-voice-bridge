@@ -33,6 +33,7 @@ type desktop struct {
 	port                                                         int
 	fingerprint, command, qrText                                 string
 	hwnd, status, qr, pin, details, address, pause, reset, start win.HWND
+	audioLabel, audioHint                                        win.HWND
 	tray                                                         win.NOTIFYICONDATA
 	trayReady                                                    bool
 	trayCheck                                                    win.HWND
@@ -104,7 +105,26 @@ func (d *desktop) controls() {
 	if len(d.hosts) > 1 {
 		d.button(nextID, "切换地址", 342, 495, 96)
 	}
+	d.audioLabel = d.control("STATIC", "", 0, win.SS_LEFT|win.SS_NOPREFIX, 25, 550, 412, 22, 13)
+	d.audioHint = d.control("STATIC", "", 0, win.SS_LEFT|win.SS_NOPREFIX, 25, 574, 412, 34, 12)
 	d.refresh()
+}
+
+func (d *desktop) syncAudioControls(st audioStatus) {
+	if d.audioLabel == 0 {
+		return
+	}
+	var label string
+	switch {
+	case st.Active:
+		label = fmt.Sprintf("虚拟麦克风：● 串流中 %dkHz（%s）", st.SampleRate/1000, st.Device)
+	case st.Virtual && st.Device != "":
+		label = "虚拟麦克风：已就绪（" + st.Device + "）"
+	default:
+		label = "虚拟麦克风：未检测到虚拟声卡"
+	}
+	d.text(d.audioLabel, label)
+	d.text(d.audioHint, st.Hint)
 }
 
 // SS_BITMAP takes ownership of neither the current nor the previous bitmap.
@@ -159,6 +179,7 @@ func (d *desktop) refresh() {
 	b.Lock()
 	paired, online, paused := b.session != "", b.active != nil, b.paused
 	code, pin, deadline, storageErr := b.code, b.pin, b.deadline, b.storageErr
+	audioSt := b.audioState()
 	if b.attempts == 0 {
 		pin = ""
 	}
@@ -181,6 +202,9 @@ func (d *desktop) refresh() {
 		info = "已配对，等待手机连接"
 		if online {
 			info = "手机已连接"
+			if audioSt.Active {
+				info = "手机已连接 · 语音串流中"
+			}
 		}
 		if paused {
 			info = "输入已暂停"
@@ -219,6 +243,7 @@ func (d *desktop) refresh() {
 		d.text(d.pause, "暂停输入")
 	}
 	win.EnableWindow(d.pause, paired)
+	d.syncAudioControls(audioSt)
 }
 
 func (d *desktop) hide() {
@@ -246,6 +271,9 @@ func (d *desktop) action(id uintptr) {
 			if err == nil {
 				b.paused = !b.paused
 				b.clearDraft()
+				if b.paused {
+					b.stopAudio()
+				}
 				b.storageErr = nil
 			}
 		}
@@ -373,6 +401,7 @@ func (d *desktop) proc(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
 		d.trayReady = win.Shell_NotifyIcon(win.NIM_ADD, &d.tray)
 		return 0
 	case win.WM_DESTROY:
+		d.b.stopAudio()
 		if d.float.hot {
 			user.NewProc("UnregisterHotKey").Call(uintptr(hwnd), 1)
 		}
@@ -404,10 +433,10 @@ func runDesktop(b *bridge, hosts []string, port int, fingerprint string, backgro
 		fatal(fmt.Errorf("无法注册窗口"))
 	}
 	style := uint32(win.WS_CAPTION | win.WS_SYSMENU | win.WS_MINIMIZEBOX)
-	rect := win.RECT{Right: d.px(460), Bottom: d.px(556)}
+	rect := win.RECT{Right: d.px(460), Bottom: d.px(616)}
 	user.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&rect)), uintptr(style), 0, 0)
 	width, height := rect.Right-rect.Left, rect.Bottom-rect.Top
-	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.6.1"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
+	d.hwnd = win.CreateWindowEx(0, wc.LpszClassName, wide(appName+"  ·  v0.7.0"), style, (win.GetSystemMetrics(0)-width)/2, (win.GetSystemMetrics(1)-height)/2, width, height, 0, 0, inst, nil)
 	if d.hwnd == 0 {
 		fatal(fmt.Errorf("无法创建桌面窗口"))
 	}

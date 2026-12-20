@@ -58,6 +58,7 @@ func token() string { b := make([]byte, 32); rand.Read(b); return hex.EncodeToSt
 
 type bridge struct {
 	sync.Mutex
+	audio                  *audioBridge
 	auto                   *automatic
 	code, session, preview string
 	draftID, requestID     string
@@ -79,6 +80,43 @@ type bridge struct {
 	storageErr             error
 }
 
+func (b *bridge) audioEngine() *audioBridge {
+	if b.audio == nil {
+		b.audio = newAudioBridge()
+	}
+	return b.audio
+}
+
+func (b *bridge) stopAudio() {
+	if b.audio != nil {
+		b.audio.stop()
+	}
+}
+
+func (b *bridge) audioState() audioStatus {
+	return b.audioEngine().status()
+}
+
+func (b *bridge) setAudioDevice(deviceID string) error {
+	if err := b.audioEngine().setPreferred(deviceID); err != nil {
+		return err
+	}
+	if b.store != "" {
+		return writePrivate(privatePath("audio-device"), deviceID)
+	}
+	return nil
+}
+
+func (b *bridge) restoreAudioDevice() {
+	if b.store == "" {
+		return
+	}
+	var saved string
+	if err := readPrivate(privatePath("audio-device"), &saved); err == nil && saved != "" {
+		_ = b.audioEngine().setPreferred(saved)
+	}
+}
+
 func (b *bridge) reset() {
 	if b.active != nil {
 		b.active.Close()
@@ -87,6 +125,7 @@ func (b *bridge) reset() {
 	b.bound = target{}
 	b.session = ""
 	b.clearDraft()
+	b.stopAudio()
 	b.last = 0
 	b.paused = false
 	b.storageErr = nil
@@ -108,6 +147,8 @@ type message struct {
 	Type, Code, SessionID, Text, Target, Key string
 	Sequence                                 int64
 	PressEnter, Confirm                      bool
+	SampleRate, Channels                     int
+	DeviceID                                 string
 }
 
 func (b *bridge) pair(m message) bool {
@@ -287,6 +328,31 @@ func (b *bridge) handle(m message, t target, send func(target, message) error) s
 func (b *bridge) handlePhone(m message, t target, send func(target, message) error) string {
 	switch m.Type {
 	case "heartbeat":
+	case "audio_start":
+		if m.SessionID != b.session || b.session == "" {
+			return "会话失效"
+		}
+		if b.paused {
+			return "电脑已暂停输入，请在托盘恢复"
+		}
+		if err := b.audioEngine().start(m.SampleRate, m.Channels); err != nil {
+			return err.Error()
+		}
+		return ""
+	case "audio_stop":
+		if m.SessionID != b.session || b.session == "" {
+			return "会话失效"
+		}
+		b.stopAudio()
+		return ""
+	case "audio_device":
+		if m.SessionID != b.session || b.session == "" {
+			return "会话失效"
+		}
+		if err := b.setAudioDevice(m.DeviceID); err != nil {
+			return err.Error()
+		}
+		return ""
 	case "commit":
 		if !m.Confirm || m.PressEnter || m.Key != "" {
 			return "请在手机上单独确认发送文字"
@@ -315,6 +381,7 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		if b.active == c {
 			b.active = nil
 			b.clearDraft()
+			b.stopAudio()
 		}
 	}()
 	for first := true; ; first = false {
@@ -323,8 +390,25 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 			timeout = 6 * time.Second
 		}
 		c.SetReadDeadline(time.Now().Add(timeout))
+		msgType, payload, err := c.ReadMessage()
+		if err != nil {
+			return
+		}
+		if msgType == websocket.BinaryMessage {
+			if first {
+				return
+			}
+			b.Lock()
+			active := b.active == c && !b.paused && b.session != ""
+			eng := b.audio
+			b.Unlock()
+			if active && eng != nil {
+				_ = eng.write(payload)
+			}
+			continue
+		}
 		var m message
-		if c.ReadJSON(&m) != nil {
+		if json.Unmarshal(payload, &m) != nil {
 			return
 		}
 		b.Lock()
@@ -344,6 +428,7 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 				b.active.Close()
 			}
 			b.clearDraft()
+			b.stopAudio()
 			b.active = c
 		} else if b.active != c {
 			b.Unlock()
@@ -351,8 +436,17 @@ func (b *bridge) socket(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result = b.handlePhone(m, foreground(), inject)
 		}
-		reply := map[string]any{"type": "ack", "sequence": m.Sequence, "last": b.last, "error": result, "current": foreground(), "bound": b.bound, "paused": b.paused}
-		reply["phoneConfirm"] = true
+		reply := map[string]any{
+			"type":         "ack",
+			"sequence":     m.Sequence,
+			"last":         b.last,
+			"error":        result,
+			"current":      foreground(),
+			"bound":        b.bound,
+			"paused":       b.paused,
+			"phoneConfirm": true,
+			"audio":        b.audioState(),
+		}
 		b.Unlock()
 		c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if c.WriteJSON(reply) != nil {
@@ -391,7 +485,7 @@ func site(page string) *http.ServeMux {
 		switch file {
 		case "/":
 			file = "/" + page + ".html"
-		case "/app.js", "/style.css", "/logo.svg":
+		case "/app.js", "/audio-worklet.js", "/style.css", "/logo.svg":
 		case "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png":
 			if page != "phone" {
 				http.NotFound(w, r)
@@ -404,7 +498,7 @@ func site(page string) *http.ServeMux {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' wss:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		if file == "/app.js" || file == "/sw.js" {
+		if file == "/app.js" || file == "/audio-worklet.js" || file == "/sw.js" {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		}
 		if file == "/manifest.webmanifest" {
@@ -511,6 +605,7 @@ func main() {
 	}
 	b.store = privatePath(scope)
 	must(b.restore())
+	b.restoreAudioDevice()
 	mobile := site("phone")
 	mobile.HandleFunc("GET /ws", b.socket)
 	go func() {

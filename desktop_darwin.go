@@ -95,6 +95,9 @@ func (d *macDesktop) action(name string) {
 			if err == nil {
 				d.b.paused = !d.b.paused
 				d.b.clearDraft()
+				if d.b.paused {
+					d.b.stopAudio()
+				}
 				d.b.storageErr = nil
 			}
 		}

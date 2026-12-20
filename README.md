@@ -1,12 +1,20 @@
 # TailVoiceBridge
 
-**用手机输入法说话，把文字送到 Windows 或 Mac 的光标处。** 支持局域网直连和 Tailscale，适合在终端、编辑器、Claude Code 或 Codex 里输入长段中英文需求。
+**用手机把实时语音流直传到电脑麦克风，或用手机输入法将文字中转到 Windows / Mac 光标处。** 支持局域网直连和 Tailscale，适合微信语音输入、语音会议以及在终端、编辑器、Claude Code 或 Codex 里输入长段中英文需求。
 
-Turn your phone's keyboard into a wireless dictation keyboard for Windows, WSL and macOS. Review the draft on your phone before sending it. Enter is a separate action.
+Turn your phone into either a low-latency wireless microphone (streaming PCM audio directly into a PC virtual mic like VB-Cable) or a wireless dictation keyboard for Windows, WSL and macOS.
 
-**0.6.1 版：手机确认发送。** 草稿留在手机网页中，点「确认发送」后才写入电脑。Enter 单独确认。升级前请保留重要草稿，更新电脑客户端后重新打开手机网页。请勿用于密码、密钥等敏感信息。
+**0.7.0 版：双模式切换（语音直传 / 文字中转）。**
+- **语音直传（Windows）**：点一下网页麦克风即可开启持续串流（再次点击关闭，手机放桌上即可解放双手配合电脑键盘操作）。通过 Web Audio（`AudioWorklet`）+ WebSocket 二进制帧将 16-bit PCM 语音流实时写入虚拟声卡（自动锁定 `CABLE Input`，未安装虚拟声卡时明确拦截提示，绝不误公放到扬声器）。在微信电脑版或系统录音设备中选择 `CABLE Output` 作为麦克风，即可直接收音。
+- **文字中转（Windows / macOS）**：草稿留在手机网页中，点「确认发送」后才写入电脑，Enter 单独确认。适合用微信输入法等手机输入法润色长文本后再上屏。
 
-电脑无需麦克风。语音识别、纠错和润色由微信输入法等手机输入法完成，效果取决于输入法及其设置。网页无需录音权限，传输内容包括文本、控制事件和当前应用信息。手机输入法自身的云端处理受其隐私政策约束。
+> 升级前请保留重要草稿，更新电脑客户端后重新打开手机网页。请勿用于密码、密钥等敏感信息。使用「语音直传」模式时浏览器会请求一次麦克风权限；使用「文字中转」模式时网页无需录音权限。
+
+## 界面预览
+
+| 语音直传 · 待机 | 语音直传 · 串流中 | 文字中转 · 编辑草稿 | 文字中转 · 换行确认 |
+| :---: | :---: | :---: | :---: |
+| ![语音直传待机](mic-preview.png) | ![语音直传串流中](stream-preview.png) | ![文字中转草稿](editor-preview.png) | ![多行确认弹窗](confirm-preview.png) |
 
 ## macOS 13+（Intel 和 Apple Silicon）
 
@@ -72,15 +80,28 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 .\dist\windows\TailVoiceBridge.exe -listen 192.168.1.20:8765 -host pc.example.org -cert pc.crt -key pc.key
 ```
 
-## 第一次输入
+## 使用方式
 
-1. 在电脑上打开记事本，点击空白编辑区，核对手机顶部的应用名。
-2. 点击手机页面的麦克风图标唤起键盘，再点击输入法自带的语音按钮。浏览器无法直接启动微信输入法的录音。
-3. 在手机上检查草稿和目标窗口，点「确认发送」。文字含换行或制表符时需再次确认。手机键盘的换行键只编辑草稿。
+### 方式 A：语音直传（Windows 虚拟麦克风，适合微信语音输入 / 语音会议）
+
+Windows 不允许普通软件无驱动伪造麦克风，语音直传需要安装免费的虚拟声卡驱动（推荐 **VB-Audio Virtual Cable**）：
+
+1. 在 Windows 电脑安装 **VB-Cable**（安装完成后建议重启一次）。驱动会在系统里创建一对虚拟音频端点：`CABLE Input`（播放入口）与 `CABLE Output`（麦克风出口）。
+2. 启动 `TailVoiceBridge.exe`，桌面窗口会自动检测并锁定 `CABLE Input`，显示「虚拟麦克风：已就绪」。未检测到虚拟声卡时会自动拦截直传并提示，不会误公放到电脑扬声器。
+3. 在**微信电脑版 → 设置 → 音频 / 语音设备**（或 Windows 系统录音默认设备）中，将麦克风设为 **`CABLE Output (VB-Audio Virtual Cable)`**。
+4. 手机打开网页并切换到「语音直传」，首次点击麦克风允许录音权限后即开始实时串流；再次点击即可静音关闭，同一页面内重复开关无需反复授权。
+
+### 方式 B：文字中转（Windows / macOS 通用）
+
+1. 在电脑上打开目标编辑框（如记事本、编辑器或终端），核对手机顶部的应用名。
+2. 手机网页切换到「文字中转」，点击麦克风图标唤起手机键盘，再使用输入法自带语音按钮口述并编辑草稿。
+3. 检查草稿与目标窗口，点「确认发送」。文字含换行或制表符时会弹出二次确认。手机键盘的换行键只编辑草稿。
 4. 如需在电脑上回车，点「Enter ↵」再点「确认回车」。这会单独按一次 Enter，手机上的草稿保持不变。
 5. 收起保留草稿，刷新网页会丢失草稿。断线后不会自动重发，结果未知时先检查电脑。
 
 ## 安全与限制
+
+配对前请阅读[安全使用与问题报告](SECURITY.md)。请勿在公开 Issue 中上传配对二维码、配对码或浏览器存储内容。
 
 - 配对设备可以向电脑发送文字和回车。只授权个人设备，勿分享二维码或配对码。电脑使用当前用户的 Windows DPAPI 加密保存授权、已处理序号、暂停状态及自动生成的局域网证书私钥，文件位于 `%LOCALAPPDATA%\TailVoiceBridge`。不会持久化输入正文。DPAPI 不能防止同一 Windows 用户下的恶意程序读取凭据。
 - 手机凭证存于浏览器 `localStorage`，清除数据或使用无痕窗口会影响重连。PWA 缓存静态资源，输入需要网络。
@@ -90,12 +111,13 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 
 ## 开发
 
-- `main.go`：静态资源、HTTPS/WSS、配对与消息去重。
+- `main.go`：静态资源、HTTPS/WSS（文本控制帧 + 二进制音频帧）、配对与消息去重。
+- `audio.go`、`audio_windows.go`、`audio_darwin.go`：虚拟麦克风自动识别与 Windows `winmm.dll` 低延迟 PCM 音频输出。
 - `input_windows.go`：Windows 焦点检查、剪贴板和 `SendInput`。
 - `desktop_windows.go`、`startup_windows.go`：原生窗口、托盘、登录启动与 Serve 检测。
 - `desktop_darwin.go`、`input_darwin.go`、`startup_darwin.go`：AppKit 窗口与菜单栏、Core Graphics 输入、登录项。
 - `storage.go`、`credentials_windows.go`、`credentials_darwin.go`：授权持久化与各平台的凭据保护。
-- `web/`：手机 PWA。修改资源后需要重新构建 EXE。
+- `web/`：手机 PWA（含 `audio-worklet.js` 实时 PCM 采集器）。修改资源后需要重新构建 EXE。
 
 ```powershell
 go mod verify
