@@ -56,13 +56,23 @@ func TestVirtualDeviceAutoSelection(t *testing.T) {
 	if got.ID != "1" {
 		t.Fatalf("expected virtual preferred device id=1, got %+v", got)
 	}
-	// Without any virtual device, must return empty and never fall back to speakers.
+	// Without any virtual loopback cable, even a VM speaker named "Virtual Sound Device" must not be selected.
 	physicalOnly := []audioDevice{
 		{ID: "0", Name: "Speakers (Realtek Audio)", Virtual: false},
 		{ID: "1", Name: "LG HDR 4K (NVIDIA High Definition Audio)", Virtual: false},
+		{ID: "2", Name: "Apple Virtual Sound Device", Virtual: false},
 	}
 	if got := selectAudioDevice(physicalOnly, ""); got.ID != "" || got.Virtual {
 		t.Fatalf("expected empty device when no virtual mic exists, got %+v", got)
+	}
+	// macOS BlackHole 2ch is auto-selected over BlackHole 16ch and physical speakers.
+	macDevs := []audioDevice{
+		{ID: "speaker", Name: "MacBook Pro Speakers", Virtual: false},
+		{ID: "bh16", Name: "BlackHole 16ch", Virtual: true},
+		{ID: "bh2", Name: "BlackHole 2ch", Virtual: true},
+	}
+	if got := selectAudioDevice(macDevs, ""); got.ID != "bh2" {
+		t.Fatalf("expected BlackHole 2ch, got %+v", got)
 	}
 }
 
@@ -78,14 +88,14 @@ func TestAudioRejectsWithoutVirtualMic(t *testing.T) {
 			return &fakeAudioSink{}, audioDevice{}, nil
 		},
 	}
-	if err := ab.start(48000, 1); err == nil || !strings.Contains(err.Error(), "VB-Cable") {
-		t.Fatalf("expected VB-Cable error, got %v", err)
+	if err := ab.start(48000, 1); err == nil || !strings.Contains(err.Error(), "未检测到虚拟麦克风") {
+		t.Fatalf("expected missing virtual mic error, got %v", err)
 	}
 	if opened {
 		t.Fatal("must never open physical speakers when virtual mic is absent")
 	}
 	st := ab.status()
-	if st.Virtual || st.Active || !strings.Contains(st.Hint, "VB-Cable") {
+	if st.Virtual || st.Active || !strings.Contains(st.Hint, "未检测到虚拟麦克风") {
 		t.Fatalf("unexpected status without virtual mic: %+v", st)
 	}
 }

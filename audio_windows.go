@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"runtime"
@@ -317,26 +316,6 @@ func (s *winAudioSink) run() {
 				return
 			}
 			needFade = false
-		}
-	}
-}
-
-func applyPCM16FadeIn(pcm []byte, channels int) {
-	if channels < 1 {
-		channels = 1
-	}
-	frameBytes := channels * 2
-	totalFrames := len(pcm) / frameBytes
-	ramp := min(totalFrames, 128)
-	if ramp <= 1 {
-		return
-	}
-	for f := 0; f < ramp; f++ {
-		for ch := 0; ch < channels; ch++ {
-			off := f*frameBytes + ch*2
-			v := int16(binary.LittleEndian.Uint16(pcm[off : off+2]))
-			scaled := int16((int32(v) * int32(f)) / int32(ramp))
-			binary.LittleEndian.PutUint16(pcm[off:off+2], uint16(scaled))
 		}
 	}
 }

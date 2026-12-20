@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -142,7 +144,7 @@ func (a *audioBridge) setPreferred(deviceID string) error {
 	target := selectAudioDevice(devs, deviceID)
 	if target.ID == "" || !target.Virtual {
 		a.active = false
-		return errors.New("未检测到虚拟麦克风，请安装 VB-Cable 或改用文字中转")
+		return errors.New(missingVirtualMicMessage())
 	}
 	sink, chosen, err := openFn(target.ID, sr, ch)
 	if err != nil {
@@ -183,7 +185,7 @@ func (a *audioBridge) start(sampleRate, channels int) error {
 	}
 	target := selectAudioDevice(devs, a.preferredID)
 	if target.ID == "" || !target.Virtual {
-		return errors.New("未检测到虚拟麦克风，请安装 VB-Cable 或改用文字中转")
+		return errors.New(missingVirtualMicMessage())
 	}
 	openFn := a.openSinkFn
 	if openFn == nil {
@@ -269,19 +271,32 @@ func virtualDeviceScore(name string) int {
 	switch {
 	case strings.Contains(lower, "cable input") && !strings.Contains(lower, "16ch"):
 		return 100
+	case strings.Contains(lower, "blackhole 2ch"):
+		return 100
+	case strings.Contains(lower, "blackhole"):
+		return 90
 	case strings.Contains(lower, "cable in"):
 		return 85
 	case strings.Contains(lower, "vb-audio") || strings.Contains(lower, "vb-cable"):
 		return 80
+	case strings.Contains(lower, "loopback"):
+		return 78
 	case strings.Contains(lower, "voicemeeter input") || strings.Contains(lower, "voicemeeter aux"):
 		return 75
-	case strings.Contains(lower, "virtual audio cable") || strings.Contains(lower, "virtual cable") || strings.Contains(lower, "blackhole"):
+	case strings.Contains(lower, "soundflower"):
+		return 72
+	case strings.Contains(lower, "virtual audio cable") || strings.Contains(lower, "virtual cable"):
 		return 70
-	case strings.Contains(lower, "virtual"):
-		return 40
 	default:
 		return 0
 	}
+}
+
+func missingVirtualMicMessage() string {
+	if runtime.GOOS == "darwin" {
+		return "未检测到虚拟麦克风，请安装 BlackHole 2ch 或改用文字中转"
+	}
+	return "未检测到虚拟麦克风，请安装 VB-Cable 或改用文字中转"
 }
 
 // Only select a virtual audio cable render endpoint. Never fall back to
@@ -312,14 +327,40 @@ func selectAudioDevice(devs []audioDevice, preferredID string) audioDevice {
 
 func audioHintForDevice(d audioDevice, _ bool) string {
 	if !d.Virtual || d.ID == "" {
-		return "未检测到虚拟麦克风，请安装 VB-Cable 或改用文字中转"
+		return missingVirtualMicMessage()
 	}
 	lower := strings.ToLower(d.Name)
+	if strings.Contains(lower, "blackhole") {
+		return "请在微信或 Mac 声音设置中将麦克风设为「" + d.Name + "」"
+	}
 	if strings.Contains(lower, "cable") || strings.Contains(lower, "vb-audio") {
+		if runtime.GOOS == "darwin" {
+			return "请在微信或 Mac 声音设置中将麦克风设为「VB-Cable」"
+		}
 		return "请在微信或电脑录音设置中将麦克风设为「CABLE Output」"
 	}
 	if strings.Contains(lower, "voicemeeter") {
 		return "请在微信或电脑录音设置中将麦克风设为对应的 VoiceMeeter Output"
 	}
-	return "请在微信或电脑录音设置中选择对应的虚拟麦克风输入设备"
+	return "请在微信或系统录音设置中选择对应的虚拟麦克风输入设备"
+}
+
+func applyPCM16FadeIn(pcm []byte, channels int) {
+	if channels < 1 {
+		channels = 1
+	}
+	frameBytes := channels * 2
+	totalFrames := len(pcm) / frameBytes
+	ramp := min(totalFrames, 128)
+	if ramp <= 1 {
+		return
+	}
+	for f := 0; f < ramp; f++ {
+		for ch := 0; ch < channels; ch++ {
+			off := f*frameBytes + ch*2
+			v := int16(binary.LittleEndian.Uint16(pcm[off : off+2]))
+			scaled := int16((int32(v) * int32(f)) / int32(ramp))
+			binary.LittleEndian.PutUint16(pcm[off:off+2], uint16(scaled))
+		}
+	}
 }

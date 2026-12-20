@@ -25,6 +25,7 @@ type macDesktop struct {
 	fingerprint, qrText                                                           string
 	app, window, view, delegate, statusItem                                       objc.ID
 	status, image, code, address, detail, access, pause, reset, login, background objc.ID
+	audioLabel, audioHint                                                         objc.ID
 	menuPause                                                                     objc.ID
 }
 
@@ -71,6 +72,7 @@ func (d *macDesktop) action(name string) {
 	case "show":
 		d.show()
 	case "quit":
+		d.b.stopAudio()
 		msg(d.app, "terminate:", objc.ID(0))
 	case "background":
 		msg(msg(cls("NSUserDefaults"), "standardUserDefaults"), "setBool:forKey:", msg(d.background, "state") == 0, str("QuitOnClose"))
@@ -164,38 +166,42 @@ func (d *macDesktop) menu() {
 	msg(d.statusItem, "setMenu:", menu)
 }
 func (d *macDesktop) controls() {
-	d.window = msg(msg(cls("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", frame(0, 0, 480, 580), 7, 2, false)
+	d.window = msg(msg(cls("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", frame(0, 0, 480, 628), 7, 2, false)
 	msg(d.window, "setTitle:", str(appName))
 	msg(d.window, "setReleasedWhenClosed:", false)
 	msg(d.window, "setDelegate:", d.delegate)
 	msg(d.window, "center")
 	d.view = msg(d.window, "contentView")
-	d.label(appName, 532, 34, 24)
-	d.status = d.label("", 504, 24, 15)
-	d.image = d.add(msg(cls("NSImageView"), "new"), frame(120, 258, 240, 240))
-	d.code = d.label("", 218, 32, 21)
-	d.address = d.label("", 188, 26, 14)
+	d.label(appName, 580, 34, 24)
+	d.status = d.label("", 552, 24, 15)
+	d.image = d.add(msg(cls("NSImageView"), "new"), frame(120, 306, 240, 240))
+	d.code = d.label("", 266, 32, 21)
+	d.address = d.label("", 236, 26, 14)
 	msg(d.address, "setSelectable:", true)
-	d.detail = d.label("", 146, 40, 12)
+	d.detail = d.label("", 194, 40, 12)
 	msg(d.detail, "setMaximumNumberOfLines:", 2)
-	d.pause = d.button("暂停输入", "pause", frame(20, 103, 136, 36), false)
-	d.reset = d.button("刷新配对码", "reset", frame(168, 103, 144, 36), false)
-	d.access = d.button("辅助功能授权", "access", frame(324, 103, 136, 36), false)
-	d.background = d.button("关闭窗口后在菜单栏继续运行", "background", frame(28, 64, 295, 24), true)
+	d.pause = d.button("暂停输入", "pause", frame(20, 151, 136, 36), false)
+	d.reset = d.button("刷新配对码", "reset", frame(168, 151, 144, 36), false)
+	d.access = d.button("辅助功能授权", "access", frame(324, 151, 136, 36), false)
+	d.background = d.button("关闭窗口后在菜单栏继续运行", "background", frame(28, 112, 295, 24), true)
 	if msg(msg(cls("NSUserDefaults"), "standardUserDefaults"), "boolForKey:", str("QuitOnClose")) == 0 {
 		msg(d.background, "setState:", 1)
 	}
 	if len(d.hosts) > 1 {
-		d.button("切换地址", "next", frame(330, 57, 130, 34), false)
+		d.button("切换地址", "next", frame(330, 105, 130, 34), false)
 	}
-	d.login = d.button("登录 Mac 时自动启动", "login", frame(28, 26, 300, 24), true)
+	d.login = d.button("登录 Mac 时自动启动", "login", frame(28, 74, 300, 24), true)
 	msg(d.login, "setEnabled:", loginService() != 0)
+	d.audioLabel = d.label("", 44, 22, 13)
+	d.audioHint = d.label("", 14, 28, 12)
+	msg(d.audioHint, "setMaximumNumberOfLines:", 2)
 }
 func (d *macDesktop) refresh() {
 	b := d.b
 	b.Lock()
 	paired, online, paused := b.session != "", b.active != nil, b.paused
 	code, pin, deadline, storageErr := b.code, b.pin, b.deadline, b.storageErr
+	audioSt := b.audioState()
 	if b.attempts == 0 {
 		pin = ""
 	}
@@ -213,6 +219,9 @@ func (d *macDesktop) refresh() {
 		info = "已授权，等待手机连接"
 		if online {
 			info = "手机已连接"
+			if audioSt.Active {
+				info = "手机已连接 · 语音串流中"
+			}
 		}
 		if paused {
 			info = "输入已暂停"
@@ -256,6 +265,14 @@ func (d *macDesktop) refresh() {
 	msg(d.detail, "setStringValue:", str(detail))
 	msg(d.address, "setStringValue:", str(url))
 	msg(d.reset, "setTitle:", str(resetTitle))
+	audioTitle := "虚拟麦克风：未检测到虚拟声卡"
+	if audioSt.Active {
+		audioTitle = fmt.Sprintf("虚拟麦克风：● 串流中 %dkHz（%s）", audioSt.SampleRate/1000, audioSt.Device)
+	} else if audioSt.Virtual && audioSt.Device != "" {
+		audioTitle = "虚拟麦克风：已就绪（" + audioSt.Device + "）"
+	}
+	msg(d.audioLabel, "setStringValue:", str(audioTitle))
+	msg(d.audioHint, "setStringValue:", str(audioSt.Hint))
 	pause := "暂停输入"
 	if paused {
 		pause = "恢复输入"

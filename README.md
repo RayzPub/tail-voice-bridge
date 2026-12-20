@@ -4,9 +4,9 @@
 
 Turn your phone into either a low-latency wireless microphone (streaming PCM audio directly into a PC virtual mic like VB-Cable) or a wireless dictation keyboard for Windows, WSL and macOS.
 
-**0.7.0 版：双模式切换（语音直传 / 文字中转）。**
-- **语音直传（Windows）**：点一下网页麦克风即可开启持续串流（再次点击关闭，手机放桌上即可解放双手配合电脑键盘操作）。通过 Web Audio（`AudioWorklet`）+ WebSocket 二进制帧将 16-bit PCM 语音流实时写入虚拟声卡（自动锁定 `CABLE Input`，未安装虚拟声卡时明确拦截提示，绝不误公放到扬声器）。在微信电脑版或系统录音设备中选择 `CABLE Output` 作为麦克风，即可直接收音。
-- **文字中转（Windows / macOS）**：草稿留在手机网页中，点「确认发送」后才写入电脑，Enter 单独确认。适合用微信输入法等手机输入法润色长文本后再上屏。
+**0.7.0 版：双模式切换（语音直传 / 文字中转），Windows & macOS 全平台支持。**
+- **语音直传（Windows & macOS）**：点一下网页麦克风即可开启持续串流（再次点击关闭，手机放桌上即可解放双手配合电脑键盘操作）。通过 Web Audio（`AudioWorklet`）+ WebSocket 二进制帧将 16-bit PCM 语音流实时写入虚拟声卡（Windows 自动锁定 **VB-Cable** `CABLE Input`，macOS 自动锁定 **BlackHole 2ch** / **VB-Cable**；未安装虚拟声卡时明确拦截提示，绝不误公放到扬声器）。在微信电脑版或系统录音设备中选择对应虚拟麦克风（Windows 选 `CABLE Output`，macOS 选 `BlackHole 2ch`），即可直接收音。
+- **文字中转（Windows & macOS）**：草稿留在手机网页中，点「确认发送」后才写入电脑，Enter 单独确认。适合用微信输入法等手机输入法润色长文本后再上屏。
 
 > 升级前请保留重要草稿，更新电脑客户端后重新打开手机网页。请勿用于密码、密钥等敏感信息。使用「语音直传」模式时浏览器会请求一次麦克风权限；使用「文字中转」模式时网页无需录音权限。
 
@@ -82,14 +82,17 @@ Serve 路由在后台保留。停用该路由：`tailscale serve --https=9445 of
 
 ## 使用方式
 
-### 方式 A：语音直传（Windows 虚拟麦克风，适合微信语音输入 / 语音会议）
+### 方式 A：语音直传（Windows / macOS 虚拟麦克风，适合微信语音输入 / 语音会议）
 
-Windows 不允许普通软件无驱动伪造麦克风，语音直传需要安装免费的虚拟声卡驱动（推荐 **VB-Audio Virtual Cable**）：
+操作系统不允许普通应用无驱动伪造麦克风，语音直传需要安装免费的虚拟声卡驱动：
+- **Windows**：安装 **VB-Audio Virtual Cable**（安装完成后建议重启一次）。驱动提供 `CABLE Input`（播放入口）与 `CABLE Output`（麦克风出口）。
+- **macOS**：安装 **BlackHole 2ch**（`brew install blackhole-2ch` 或官网安装包；也支持 VB-Cable for Mac / Loopback）。
 
-1. 在 Windows 电脑安装 **VB-Cable**（安装完成后建议重启一次）。驱动会在系统里创建一对虚拟音频端点：`CABLE Input`（播放入口）与 `CABLE Output`（麦克风出口）。
-2. 启动 `TailVoiceBridge.exe`，桌面窗口会自动检测并锁定 `CABLE Input`，显示「虚拟麦克风：已就绪」。未检测到虚拟声卡时会自动拦截直传并提示，不会误公放到电脑扬声器。
-3. 在**微信电脑版 → 设置 → 音频 / 语音设备**（或 Windows 系统录音默认设备）中，将麦克风设为 **`CABLE Output (VB-Audio Virtual Cable)`**。
-4. 手机打开网页并切换到「语音直传」，首次点击麦克风允许录音权限后即开始实时串流；再次点击即可静音关闭，同一页面内重复开关无需反复授权。
+使用步骤：
+
+1. 启动桌面客户端，窗口会自动检测并锁定虚拟声卡（Windows 自动锁定 `CABLE Input`，macOS 自动锁定 `BlackHole 2ch`），显示「虚拟麦克风：已就绪」。未检测到虚拟声卡时会自动拦截直传并提示，不会误公放到电脑扬声器。
+2. 在**微信电脑版 → 设置 → 音频 / 语音设备**（或系统录音默认设备）中，将麦克风设为 **`CABLE Output`**（Windows）或 **`BlackHole 2ch`**（macOS）。
+3. 手机打开网页并切换到「语音直传」，首次点击麦克风允许录音权限后即开始实时串流；再次点击即可静音关闭，同一页面内重复开关无需反复授权。
 
 ### 方式 B：文字中转（Windows / macOS 通用）
 
@@ -112,7 +115,7 @@ Windows 不允许普通软件无驱动伪造麦克风，语音直传需要安装
 ## 开发
 
 - `main.go`：静态资源、HTTPS/WSS（文本控制帧 + 二进制音频帧）、配对与消息去重。
-- `audio.go`、`audio_windows.go`、`audio_darwin.go`：虚拟麦克风自动识别与 Windows `winmm.dll` 低延迟 PCM 音频输出。
+- `audio.go`、`audio_windows.go`、`audio_darwin.go`：虚拟麦克风自动识别，Windows `winmm.dll` 与 macOS `CoreAudio` / `AudioToolbox`（`AudioQueue`）低延迟 PCM 音频输出。
 - `input_windows.go`：Windows 焦点检查、剪贴板和 `SendInput`。
 - `desktop_windows.go`、`startup_windows.go`：原生窗口、托盘、登录启动与 Serve 检测。
 - `desktop_darwin.go`、`input_darwin.go`、`startup_darwin.go`：AppKit 窗口与菜单栏、Core Graphics 输入、登录项。

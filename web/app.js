@@ -407,7 +407,7 @@ function app() {
       streamMeta.textContent = "请切换至「文字中转」";
     } else if (online && !audioInfo.virtual) {
       streamLabel.textContent = "未检测到虚拟麦克风";
-      streamMeta.textContent = "请安装 VB-Cable 或改用文字中转";
+      streamMeta.textContent = (audioInfo.hint || "请安装虚拟声卡或改用文字中转").replace(/^未检测到虚拟麦克风[，,\s]*/, "");
     } else {
       streamLabel.textContent = "轻触开始说话";
       streamMeta.textContent = micAuthorized ? "麦克风已就绪" : "直通电脑虚拟麦克风";
